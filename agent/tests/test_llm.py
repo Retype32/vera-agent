@@ -215,6 +215,34 @@ def test_model_worded_summary_uses_verified_figures_and_falls_back_on_drift(sess
     assert "435.00" not in safe.text and "430.50" in safe.text
 
 
+def test_calendar_context_and_fallback_eval_date_pinning(shop, tmp_path):
+    import datetime as dt
+
+    from vera.evals import SYNTH_TODAY, run_eval
+    from vera.planner.baseline import BaselinePlanner
+    from vera.planner.llm import _calendar_context
+    from vera.session import FallbackPlanner
+
+    mid = _calendar_context(dt.date(2026, 7, 1))
+    assert "this month: 2026-07-01 to 2026-07-31" in mid
+    assert "last month: 2026-06-01 to 2026-06-30" in mid
+    assert "last year: 2025-01-01 to 2025-12-31" in mid
+    jan = _calendar_context(dt.date(2026, 1, 15))
+    assert "last month: 2025-12-01 to 2025-12-31" in jan
+    assert "last month: 2026-06-01 to 2026-06-30" in card(shop, SYNTH_TODAY)
+
+    chat = Canned(*([json.dumps({"action": "cannot_answer", "message": "outside"})] * 30))
+    llm = LLMPlanner(chat)
+    fallback = FallbackPlanner(BaselinePlanner(), llm)
+    assert llm.today is None
+    log = tmp_path / "fallback.jsonl"
+    run_eval(fallback, seed=7, per_family=1, families=["deposits"], log=log)
+    # After run_eval finishes, today is restored, while during the run SYNTH_TODAY was shown to the LLM.
+    assert llm.today is None
+    assert chat.seen, "FallbackPlanner should have fallen back to LLM on paraphrased/unmatched questions"
+    assert "2026-06-01 to 2026-06-30" in chat.seen[0][0][1]["content"]
+
+
 def test_one_module_alone_may_open_a_connection():
     """Everything else in the package is unable to reach off the machine, by not importing the means."""
     network = {"urllib", "http", "socket", "requests", "httpx", "aiohttp", "ftplib", "smtplib"}

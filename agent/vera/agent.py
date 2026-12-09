@@ -102,7 +102,8 @@ _CONVERSATIONAL_FOLLOWUP = re.compile(
 
 class Agent:
     def __init__(self, store: Store, planner: Planner, briefs: BriefSource | None = None,
-                 managerial: bool = True, wording_chat: Any | None = None) -> None:
+                 managerial: bool = True, wording_chat: Any | None = None,
+                 max_repairs: int = MAX_REPAIRS) -> None:
         self.store = store
         self.planner = planner
         self.briefs = briefs or (lambda report, measure, groups: insights.build(
@@ -111,6 +112,7 @@ class Agent:
         self.managerial = managerial
         #: Optional local model used to phrase verified summary answers conversationally (gated by check_figures).
         self.wording_chat = wording_chat
+        self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
 
     def _findings_for(self, report: Report) -> list[audits.Finding]:
@@ -165,7 +167,7 @@ class Agent:
         wanted = insights.intent(question) if self.managerial else None
         if wanted is not None:
             return self._from_brief(report, question, *wanted, history=history)
-        for _ in range(1 + MAX_REPAIRS):
+        for _ in range(1 + self.max_repairs):
             proposal = self.planner.propose(question, report, history, feedback)
             if proposal.action != "plan" or proposal.plan is None:
                 if feedback and any(e["code"] == "unknown_value" for e in feedback):

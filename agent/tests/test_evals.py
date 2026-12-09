@@ -164,3 +164,56 @@ def test_cli_eval_llm_writes_valid_jsonl_against_stubbed_server(tmp_path, monkey
     report = out_path.read_text(encoding="utf-8")
     assert "planner `llm:stub:4b`" in report
     assert "median prompt tokens: 400" in report
+
+
+def test_ablation_arms_and_compare_logs(session, shop, tmp_path):
+    from tests.test_llm import PLAN, Canned
+    from vera.agent import Agent
+    from vera.evals.arms import ask_direct_answer, ask_direct_sql
+    from vera.evals.compare import compare_logs
+    from vera.planner.llm import LLMPlanner
+
+    # 1. max_repairs=0 stops on first checker error (no retry).
+    wrong = {"action": "plan", "plan": {"steps": [{"id": "a", "filter": [{"col": "day", "op": "eq", "value": "x"}]}]}}
+    chat_no_repair = Canned(json.dumps(wrong), json.dumps(PLAN))
+    no_rep = Agent(session.store, LLMPlanner(chat_no_repair), max_repairs=0).ask(shop, "best store?")
+    assert no_rep.status == "cannot_answer" and len(no_rep.attempts) == 1
+
+    # 2. direct-sql runs valid read-only SELECT and rejects mutating or broken SQL.
+    sql_chat = Canned(
+        json.dumps({"action": "sql", "sql": f'SELECT sum(sales) FROM "{shop.table}"'}),
+        json.dumps({"action": "sql", "sql": f'DROP TABLE "{shop.table}"'}),
+        json.dumps({"action": "sql", "sql": f'SELECT missing_col FROM "{shop.table}"'}),
+        json.dumps({"action": "cannot_answer", "message": "not present"}),
+    )
+    ok_sql = ask_direct_sql(session.store, shop, "total sales?", sql_chat)
+    assert ok_sql.status == "answered" and ok_sql.rows == [["910.75"]]
+    blocked_sql = ask_direct_sql(session.store, shop, "drop it", sql_chat)
+    assert blocked_sql.status == "cannot_answer" and blocked_sql.attempts[0].action == "invalid"
+    assert session.store.has_table(shop.table)
+    bad_col = ask_direct_sql(session.store, shop, "bad", sql_chat)
+    assert bad_col.status == "cannot_answer" and bad_col.attempts[0].action == "invalid"
+    declined_sql = ask_direct_sql(session.store, shop, "who?", sql_chat)
+    assert declined_sql.status == "cannot_answer" and declined_sql.attempts[0].action == "cannot_answer"
+
+    # 3. direct-answer returns unverified table cells directly or hallucinates if wrong.
+    ans_chat = Canned(
+        json.dumps({"action": "answer", "rows": [["910.75"]], "text": "910.75"}),
+        json.dumps({"action": "answer", "rows": [["999.00"]], "text": "999.00"}),
+    )
+    right_direct = ask_direct_answer(session.store, shop, "total sales?", ans_chat)
+    assert right_direct.status == "answered" and right_direct.rows == [["910.75"]]
+    wrong_direct = ask_direct_answer(session.store, shop, "total sales?", ans_chat)
+    assert wrong_direct.rows == [["999.00"]]
+
+    # 4. compare_logs summarizes JSONL logs cleanly into Markdown.
+    log_a = tmp_path / "run_a.jsonl"
+    log_b = tmp_path / "run_b.jsonl"
+    run_eval(BaselinePlanner(), seed=7, per_family=1, families=["deposits"], log=log_a, arm="plan")
+    run_eval(BaselinePlanner(), seed=7, per_family=1, families=["deposits"], log=log_b, arm="plan-no-repair")
+    md = compare_logs([log_a, log_b])
+    assert "| run_a | `baseline` | `plan` |" in md
+    assert "| run_b | `baseline` | `plan-no-repair` |" in md
+    assert cli.main(["eval-compare", str(log_a), str(log_b)]) == 0
+    assert cli.main(["eval", "--planner", "baseline", "--arm", "direct-sql"]) == 2
+

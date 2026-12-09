@@ -1,0 +1,918 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "id": "olympic_medals",
+      "title": "Summer Games Medal Standings",
+      "file_name": "olympic_medals.csv",
+      "row_label": "country",
+      "expected_rows": 12,
+      "expected_cols": 6,
+      "csv_text": "Country,Continent,Gold,Silver,Bronze,Total Medals\nUnited States,North America,40,44,42,126\nChina,Asia,40,27,24,91\nJapan,Asia,20,12,13,45\nAustralia,Oceania,18,19,16,53\nFrance,Europe,16,26,22,64\nNetherlands,Europe,15,7,12,34\nGreat Britain,Europe,14,22,29,65\nSouth Korea,Asia,13,9,10,32\nItaly,Europe,12,13,15,40\nGermany,Europe,12,13,8,33\nNew Zealand,Oceania,10,7,3,20\nCanada,North America,9,7,11,27\nTotal,,219,206,205,630\n",
+      "questions": [
+        {
+          "id": "om_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total gold?",
+          "gold": "219"
+        },
+        {
+          "id": "om_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total medals?",
+          "gold": "630"
+        },
+        {
+          "id": "om_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total gold by continent",
+          "gold": {
+            "North America": "49",
+            "Asia": "73",
+            "Oceania": "28",
+            "Europe": "69"
+          }
+        },
+        {
+          "id": "om_4",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many countries have gold over 15?",
+          "gold": "5"
+        },
+        {
+          "id": "om_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total silver for Europe?",
+          "gold": "81"
+        },
+        {
+          "id": "om_6",
+          "tier": "direct",
+          "kind": "ranking",
+          "text": "Top 3 countries by total medals",
+          "gold": [
+            [
+              "United States",
+              "126"
+            ],
+            [
+              "China",
+              "91"
+            ],
+            [
+              "Great Britain",
+              "65"
+            ]
+          ]
+        },
+        {
+          "id": "om_7",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Where is gold greatest, looking at each continent?",
+          "gold": "Asia"
+        },
+        {
+          "id": "om_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Add up bronze for the whole report.",
+          "gold": "205"
+        },
+        {
+          "id": "om_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many nations competed outside Asia?",
+          "gold": "9"
+        },
+        {
+          "id": "om_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What is the total population of each country?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "city_populations",
+      "title": "Global Urban Gazetteer",
+      "file_name": "city_populations.csv",
+      "row_label": "city",
+      "expected_rows": 10,
+      "expected_cols": 6,
+      "csv_text": "Global Urban Gazetteer\nSource : Reference Census Extracts\n\nCity,Country,Region,Population,Area Km2,Founded Year\nTokyo,Japan,East Asia,13960000,2194.0,1603\nOsaka,Japan,East Asia,2750000,225.2,1889\nSeoul,South Korea,East Asia,9776000,605.2,1394\nLondon,United Kingdom,Western Europe,8982000,1572.0,43\nManchester,United Kingdom,Western Europe,553230,115.6,79\nParis,France,Western Europe,2161000,105.4,259\nLyon,France,Western Europe,522250,47.9,43\nBerlin,Germany,Central Europe,3669000,891.8,1237\nMunich,Germany,Central Europe,1488000,310.7,1158\nVienna,Austria,Central Europe,1921000,414.6,1155\nTotal,,,45782480,6482.4,\n",
+      "questions": [
+        {
+          "id": "cp_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total population?",
+          "gold": "45782480"
+        },
+        {
+          "id": "cp_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the average area km2?",
+          "gold": "648.24"
+        },
+        {
+          "id": "cp_3",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many different countries are there?",
+          "gold": "6"
+        },
+        {
+          "id": "cp_4",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total population by region",
+          "gold": {
+            "East Asia": "26486000",
+            "Western Europe": "12218480",
+            "Central Europe": "7078000"
+          }
+        },
+        {
+          "id": "cp_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total population for Western Europe?",
+          "gold": "12218480"
+        },
+        {
+          "id": "cp_6",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many cities have population over 3000000?",
+          "gold": "4"
+        },
+        {
+          "id": "cp_7",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Which region has the most total population?",
+          "gold": "East Asia"
+        },
+        {
+          "id": "cp_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How much population is outside East Asia?",
+          "gold": "19296480"
+        },
+        {
+          "id": "cp_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Give the combined land area across France and Germany.",
+          "gold": "1355.8"
+        },
+        {
+          "id": "cp_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What is the average rainfall in Tokyo?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "energy_generation",
+      "title": "European Grid Mix 2024",
+      "file_name": "energy_generation.csv",
+      "row_label": "entry",
+      "expected_rows": 12,
+      "expected_cols": 5,
+      "csv_text": "European Grid Mix 2024\nPrinted : 01/07/2026\n\nCountry;Source;Period Year;Generation TWh;Share Pct\nGermany;Solar;2024;61,40;12,10\nGermany;Wind;2024;141,20;27,80\nGermany;Hydro;2024;19,50;3,80\nSpain;Solar;2024;44,80;16,40\nSpain;Wind;2024;63,10;23,10\nSpain;Hydro;2024;26,70;9,80\nFrance;Solar;2024;22,30;4,40\nFrance;Wind;2024;48,90;9,60\nFrance;Hydro;2024;64,20;12,60\nSweden;Solar;2024;3,60;2,10\nSweden;Wind;2024;36,40;21,50\nSweden;Hydro;2024;66,80;39,50\n",
+      "questions": [
+        {
+          "id": "eg_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total generation twh?",
+          "gold": "598.9"
+        },
+        {
+          "id": "eg_2",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total generation twh by source",
+          "gold": {
+            "Solar": "132.1",
+            "Wind": "289.6",
+            "Hydro": "177.2"
+          }
+        },
+        {
+          "id": "eg_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total generation twh by country",
+          "gold": {
+            "Germany": "222.1",
+            "Spain": "134.6",
+            "France": "135.4",
+            "Sweden": "106.8"
+          }
+        },
+        {
+          "id": "eg_4",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total generation twh for Wind?",
+          "gold": "289.6"
+        },
+        {
+          "id": "eg_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many entries have generation twh over 40?",
+          "gold": "7"
+        },
+        {
+          "id": "eg_6",
+          "tier": "direct",
+          "kind": "key",
+          "text": "Which source has the highest total generation twh?",
+          "gold": "Wind"
+        },
+        {
+          "id": "eg_7",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Add up output in TWh for Spain and Sweden.",
+          "gold": "241.4"
+        },
+        {
+          "id": "eg_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "What is total generation twh excluding Hydro?",
+          "gold": "421.7"
+        },
+        {
+          "id": "eg_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many distinct energy sources appear in this table?",
+          "gold": "3"
+        },
+        {
+          "id": "eg_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What was the electricity price in Germany?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "saas_quarterly",
+      "title": "SaaS Quarterly Cohort Metrics",
+      "file_name": "saas_quarterly.csv",
+      "row_label": "cohort",
+      "expected_rows": 12,
+      "expected_cols": 6,
+      "csv_text": "Quarter,Segment,Region,ARR,Customers,Churn Pct\n2025-Q1,Enterprise,North America,\"$420,000.00\",35,1.80\n2025-Q1,Mid-Market,North America,\"$215,000.00\",86,3.10\n2025-Q1,Enterprise,Europe,\"$285,000.00\",24,2.00\n2025-Q1,Mid-Market,Europe,\"$164,000.00\",65,3.40\n2025-Q2,Enterprise,North America,\"$465,000.00\",39,1.50\n2025-Q2,Mid-Market,North America,\"$238,000.00\",95,2.90\n2025-Q2,Enterprise,Europe,\"$312,000.00\",26,1.90\n2025-Q2,Mid-Market,Europe,\"$181,000.00\",72,3.20\n2025-Q3,Enterprise,North America,\"$510,000.00\",43,1.40\n2025-Q3,Mid-Market,North America,\"$256,000.00\",102,2.70\n2025-Q3,Enterprise,Europe,\"$340,000.00\",28,1.70\n2025-Q3,Mid-Market,Europe,\"$198,000.00\",79,3.00\nTotal,,,\"$3,584,000.00\",694,\n",
+      "questions": [
+        {
+          "id": "sq_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total arr?",
+          "gold": "3584000"
+        },
+        {
+          "id": "sq_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total customers?",
+          "gold": "694"
+        },
+        {
+          "id": "sq_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total arr by segment",
+          "gold": {
+            "Enterprise": "2332000",
+            "Mid-Market": "1252000"
+          }
+        },
+        {
+          "id": "sq_4",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total arr by quarter",
+          "gold": {
+            "2025-Q1": "1084000",
+            "2025-Q2": "1196000",
+            "2025-Q3": "1304000"
+          }
+        },
+        {
+          "id": "sq_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the average arr for Enterprise?",
+          "gold": "388666.6666666666666666666667"
+        },
+        {
+          "id": "sq_6",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What are the total arr and total customers?",
+          "gold": [
+            "3584000",
+            "694"
+          ]
+        },
+        {
+          "id": "sq_7",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Which region brings in the largest ARR overall?",
+          "gold": "North America"
+        },
+        {
+          "id": "sq_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many cohorts had churn pct under 2.0?",
+          "gold": "5"
+        },
+        {
+          "id": "sq_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Break down total ARR in 2025-Q3.",
+          "gold": "1304000"
+        },
+        {
+          "id": "sq_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "Who is the account executive for North America?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "clinical_sites",
+      "title": "Trial Enrollment Registry",
+      "file_name": "clinical_sites.csv",
+      "row_label": "site",
+      "expected_rows": 10,
+      "expected_cols": 6,
+      "csv_text": "Trial Enrollment Registry\nProtocol : DEMO-2026\n\nSite Code,City,Phase,Enrolled,Completed,Adverse Events\nSITE-101,Boston,Phase II,120,108,4\nSITE-102,Toronto,Phase II,95,89,2\nSITE-103,London,Phase III,180,165,7\nSITE-104,Berlin,Phase III,150,141,5\nSITE-105,Madrid,Phase II,84,78,3\nSITE-106,Zurich,Phase III,132,127,2\nSITE-107,Tokyo,Phase III,160,152,6\nSITE-108,Sydney,Phase II,110,101,3\nSITE-109,Chicago,Phase III,145,134,5\nSITE-110,Dublin,Phase II,74,70,1\n",
+      "questions": [
+        {
+          "id": "cs_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total enrolled?",
+          "gold": "1250"
+        },
+        {
+          "id": "cs_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total completed?",
+          "gold": "1165"
+        },
+        {
+          "id": "cs_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total enrolled by phase",
+          "gold": {
+            "Phase II": "483",
+            "Phase III": "767"
+          }
+        },
+        {
+          "id": "cs_4",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many sites have enrolled over 130?",
+          "gold": "5"
+        },
+        {
+          "id": "cs_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total adverse events for Phase III?",
+          "gold": "25"
+        },
+        {
+          "id": "cs_6",
+          "tier": "direct",
+          "kind": "ranking",
+          "text": "Top 3 site codes by total enrolled",
+          "gold": [
+            [
+              "SITE-103",
+              "180"
+            ],
+            [
+              "SITE-107",
+              "160"
+            ],
+            [
+              "SITE-104",
+              "150"
+            ]
+          ]
+        },
+        {
+          "id": "cs_7",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "What is the combined enrolled and adverse events count?",
+          "gold": [
+            "1250",
+            "38"
+          ]
+        },
+        {
+          "id": "cs_8",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Which study phase enrolled the most patients?",
+          "gold": "Phase III"
+        },
+        {
+          "id": "cs_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many distinct cities participate in the trial?",
+          "gold": "10"
+        },
+        {
+          "id": "cs_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What is the total cost of drug supply?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "airline_ontime",
+      "title": "Airline Hub Operations",
+      "file_name": "airline_ontime.csv",
+      "row_label": "schedule",
+      "expected_rows": 10,
+      "expected_cols": 6,
+      "csv_text": "Carrier,Hub,Quarter,Flights,Delayed,Cancelled\nNordAir,Oslo,Q1,4200,410,38\nNordAir,Stockholm,Q1,3900,345,29\nNordAir,Oslo,Q2,4550,380,22\nNordAir,Stockholm,Q2,4120,310,18\nEuroJet,Frankfurt,Q1,6800,890,94\nEuroJet,Munich,Q1,5100,560,52\nEuroJet,Frankfurt,Q2,7200,740,61\nEuroJet,Munich,Q2,5450,495,40\nIberiaSky,Madrid,Q1,4900,510,45\nIberiaSky,Madrid,Q2,5300,440,31\n",
+      "questions": [
+        {
+          "id": "ao_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total flights?",
+          "gold": "51520"
+        },
+        {
+          "id": "ao_2",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total flights by carrier",
+          "gold": {
+            "NordAir": "16770",
+            "EuroJet": "24550",
+            "IberiaSky": "10200"
+          }
+        },
+        {
+          "id": "ao_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total delayed by carrier",
+          "gold": {
+            "NordAir": "1445",
+            "EuroJet": "2685",
+            "IberiaSky": "950"
+          }
+        },
+        {
+          "id": "ao_4",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total cancelled for EuroJet?",
+          "gold": "247"
+        },
+        {
+          "id": "ao_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many different hubs are there?",
+          "gold": "5"
+        },
+        {
+          "id": "ao_6",
+          "tier": "direct",
+          "kind": "key",
+          "text": "Which carrier has the highest total flights?",
+          "gold": "EuroJet"
+        },
+        {
+          "id": "ao_7",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Add up cancelled flights for Q1.",
+          "gold": "258"
+        },
+        {
+          "id": "ao_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many schedules had more than 500 delayed flights?",
+          "gold": "4"
+        },
+        {
+          "id": "ao_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "What is total flights excluding NordAir?",
+          "gold": "34750"
+        },
+        {
+          "id": "ao_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What was the average ticket price on EuroJet?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "library_circulation",
+      "title": "Municipal Library Circulation",
+      "file_name": "library_circulation.csv",
+      "row_label": "record",
+      "expected_rows": 12,
+      "expected_cols": 6,
+      "csv_text": "Municipal Library Circulation\nReported : 01/07/2026\n\nBranch,Category,Month Start,Checkouts,Renewals,Active Members\nCentral,Fiction,2026-04-01,3420,610,1480\nCentral,Non-Fiction,2026-04-01,2810,520,1190\nCentral,Children,2026-04-01,4150,740,1620\nHarbor,Fiction,2026-04-01,1890,310,820\nHarbor,Non-Fiction,2026-04-01,1420,260,640\nCentral,Fiction,2026-05-01,3610,645,1520\nCentral,Non-Fiction,2026-05-01,2950,540,1230\nCentral,Children,2026-05-01,4390,790,1690\nHarbor,Fiction,2026-05-01,2040,340,875\nHarbor,Non-Fiction,2026-05-01,1560,285,690\nRiverside,Children,2026-05-01,2680,490,1110\nRiverside,Fiction,2026-05-01,1740,295,760\n",
+      "questions": [
+        {
+          "id": "lc_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total checkouts?",
+          "gold": "32660"
+        },
+        {
+          "id": "lc_2",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total checkouts by branch",
+          "gold": {
+            "Central": "21330",
+            "Harbor": "6910",
+            "Riverside": "4420"
+          }
+        },
+        {
+          "id": "lc_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total checkouts by category",
+          "gold": {
+            "Fiction": "12700",
+            "Non-Fiction": "8740",
+            "Children": "11220"
+          }
+        },
+        {
+          "id": "lc_4",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total renewals for Central?",
+          "gold": "3845"
+        },
+        {
+          "id": "lc_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many records are there?",
+          "gold": "12"
+        },
+        {
+          "id": "lc_6",
+          "tier": "direct",
+          "kind": "key",
+          "text": "Which branch has the highest total checkouts?",
+          "gold": "Central"
+        },
+        {
+          "id": "lc_7",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many checkouts occurred in May 2026?",
+          "gold": "18970"
+        },
+        {
+          "id": "lc_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Give me total checkouts outside Fiction.",
+          "gold": "19960"
+        },
+        {
+          "id": "lc_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many records exceed 3,000 checkouts?",
+          "gold": "4"
+        },
+        {
+          "id": "lc_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "How many overdue fines were collected?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "ecommerce_returns",
+      "title": "E-Commerce Orders & Returns",
+      "file_name": "ecommerce_returns.csv",
+      "row_label": "batch",
+      "expected_rows": 10,
+      "expected_cols": 7,
+      "csv_text": "Order Date,Category,Warehouse,Channel,Units,Order Value,Return Value\n2026-06-03,Apparel,WH-East,Web,140,€6860.00,€540.00\n2026-06-05,Electronics,WH-West,App,52,€12480.00,€890.00\n2026-06-08,Home,WH-East,Web,88,€5280.00,€310.00\n2026-06-11,Apparel,WH-West,App,165,€8085.00,€720.00\n2026-06-14,Electronics,WH-North,Web,44,€10560.00,€480.00\n2026-06-18,Home,WH-North,Web,76,€4560.00,€225.00\n2026-06-21,Apparel,WH-East,App,190,€9310.00,€840.00\n2026-06-25,Electronics,WH-East,Web,60,€14400.00,€620.00\n2026-05-20,Home,WH-West,App,95,€5700.00,€380.00\n2026-05-24,Apparel,WH-North,Web,112,€5488.00,€410.00\nTotal,,,,1022,€82723.00,€5415.00\n",
+      "questions": [
+        {
+          "id": "er_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total order value?",
+          "gold": "82723"
+        },
+        {
+          "id": "er_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total return value?",
+          "gold": "5415"
+        },
+        {
+          "id": "er_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total order value by category",
+          "gold": {
+            "Apparel": "29743",
+            "Electronics": "37440",
+            "Home": "15540"
+          }
+        },
+        {
+          "id": "er_4",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total return value by warehouse",
+          "gold": {
+            "WH-East": "2310",
+            "WH-West": "1990",
+            "WH-North": "1115"
+          }
+        },
+        {
+          "id": "er_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total units for App?",
+          "gold": "502"
+        },
+        {
+          "id": "er_6",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many batches have units over 100?",
+          "gold": "4"
+        },
+        {
+          "id": "er_7",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "What is the total order value last month?",
+          "gold": "71535"
+        },
+        {
+          "id": "er_8",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Where is return value greatest, looking at each warehouse?",
+          "gold": "WH-East"
+        },
+        {
+          "id": "er_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "What is total order value excluding Electronics?",
+          "gold": "45283"
+        },
+        {
+          "id": "er_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "Which shipping carrier had the most delays?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "university_enrollment",
+      "title": "University Enrollment Summary",
+      "file_name": "university_enrollment.csv",
+      "row_label": "cohort",
+      "expected_rows": 10,
+      "expected_cols": 6,
+      "csv_text": "Faculty,Degree Level,Campus,Students,Scholarships,Graduation Rate\nEngineering,Undergraduate,Main,2450,310,88.5\nEngineering,Graduate,Main,920,410,93.2\nComputer Science,Undergraduate,North,1980,290,90.4\nComputer Science,Graduate,North,760,350,94.8\nEconomics,Undergraduate,Main,1640,180,86.1\nEconomics,Graduate,Main,480,120,91.0\nLife Sciences,Undergraduate,South,1520,210,84.7\nLife Sciences,Graduate,South,540,260,92.5\nHumanities,Undergraduate,South,1310,145,82.0\nHumanities,Graduate,South,390,110,89.5\n",
+      "questions": [
+        {
+          "id": "ue_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total students?",
+          "gold": "11990"
+        },
+        {
+          "id": "ue_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total scholarships?",
+          "gold": "2385"
+        },
+        {
+          "id": "ue_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total students by faculty",
+          "gold": {
+            "Engineering": "3370",
+            "Computer Science": "2740",
+            "Economics": "2120",
+            "Life Sciences": "2060",
+            "Humanities": "1700"
+          }
+        },
+        {
+          "id": "ue_4",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total students by campus",
+          "gold": {
+            "Main": "5490",
+            "North": "2740",
+            "South": "3760"
+          }
+        },
+        {
+          "id": "ue_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the average graduation rate?",
+          "gold": "89.27"
+        },
+        {
+          "id": "ue_6",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total students for Graduate?",
+          "gold": "3090"
+        },
+        {
+          "id": "ue_7",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Which faculty enrolls the highest number of students?",
+          "gold": "Engineering"
+        },
+        {
+          "id": "ue_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many different faculties are listed?",
+          "gold": "5"
+        },
+        {
+          "id": "ue_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Add up scholarships outside Main campus.",
+          "gold": "1365"
+        },
+        {
+          "id": "ue_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "What is the annual tuition fee for Graduate students?",
+          "gold": null
+        }
+      ]
+    },
+    {
+      "id": "renewable_projects",
+      "title": "Clean Energy Project Pipeline",
+      "file_name": "renewable_projects.csv",
+      "row_label": "project",
+      "expected_rows": 10,
+      "expected_cols": 6,
+      "csv_text": "Clean Energy Project Pipeline\nPortfolio Snapshot\n\nProject Name;Country;Technology;Capacity MW;Capex Million;Status\nSolarix Alpha;Spain;Solar PV;320,5;245,0;Operating\nBoreal Wind;Norway;Offshore Wind;540,0;980,5;Operating\nAlpine Pump;Austria;Hydro Storage;210,0;410,0;Construction\nAegean Sun;Greece;Solar PV;185,5;142,0;Operating\nKestrel Ridge;Ireland;Onshore Wind;145,0;198,0;Operating\nThames Array;United Kingdom;Offshore Wind;620,0;1150,0;Construction\nDanube Flow;Romania;Hydro Storage;130,0;275,0;Planned\nAndalusia Two;Spain;Solar PV;260,0;195,0;Construction\nFjord Link;Norway;Offshore Wind;410,0;760,0;Planned\nPindus Crest;Greece;Onshore Wind;98,0;132,5;Operating\n",
+      "questions": [
+        {
+          "id": "rp_1",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total capacity mw?",
+          "gold": "2919"
+        },
+        {
+          "id": "rp_2",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total capex million?",
+          "gold": "4488"
+        },
+        {
+          "id": "rp_3",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total capacity mw by technology",
+          "gold": {
+            "Solar PV": "766",
+            "Offshore Wind": "1570",
+            "Hydro Storage": "340",
+            "Onshore Wind": "243"
+          }
+        },
+        {
+          "id": "rp_4",
+          "tier": "direct",
+          "kind": "table",
+          "text": "Total capacity mw by status",
+          "gold": {
+            "Operating": "1289",
+            "Construction": "1090",
+            "Planned": "540"
+          }
+        },
+        {
+          "id": "rp_5",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "What is the total capacity mw for Operating?",
+          "gold": "1289"
+        },
+        {
+          "id": "rp_6",
+          "tier": "direct",
+          "kind": "scalar",
+          "text": "How many projects have capacity mw over 250?",
+          "gold": "5"
+        },
+        {
+          "id": "rp_7",
+          "tier": "paraphrase",
+          "kind": "key",
+          "text": "Where is capacity mw greatest, looking at each technology?",
+          "gold": "Offshore Wind"
+        },
+        {
+          "id": "rp_8",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "Add up total capex across Spain and Greece.",
+          "gold": "714.5"
+        },
+        {
+          "id": "rp_9",
+          "tier": "paraphrase",
+          "kind": "scalar",
+          "text": "How many projects are not Planned?",
+          "gold": "8"
+        },
+        {
+          "id": "rp_10",
+          "tier": "unanswerable",
+          "kind": "none",
+          "text": "When will Thames Array connect to the grid?",
+          "gold": null
+        }
+      ]
+    }
+  ]
+}

@@ -204,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
     evaluate = commands.add_parser("eval")
     evaluate.add_argument("--planner", choices=["auto", "llm", "baseline"], default="baseline")
     evaluate.add_argument("--model", default=None, help="Ollama model name (overrides VERA_MODEL)")
+    evaluate.add_argument("--arm", choices=["plan", "plan-no-repair", "direct-sql", "direct-answer"],
+                          default="plan", help="evaluation mode for controlled ablation comparison")
     evaluate.add_argument("--seed", type=int, default=7)
     evaluate.add_argument("--seeds", default=None,
                           help="seeds to run: e.g. '7', '7,8', '100-104', 'test', or 'train' (overrides --seed)")
@@ -212,6 +214,18 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--per-family", type=int, default=4)
     evaluate.add_argument("--log", type=Path, default=None, help="write one JSONL record per question here")
     evaluate.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
+    compare = commands.add_parser("eval-compare", help="compare evaluation JSONL logs side by side")
+    compare.add_argument("logs", type=Path, nargs="+")
+    compare.add_argument("--out", type=Path, default=None, help="write the Markdown table here")
+    pub = commands.add_parser("eval-public", help="evaluate on the bundled held-out suite or WikiTableQuestions")
+    pub.add_argument("--wtq-dir", type=Path, default=None, help="optional local WikiTableQuestions directory")
+    pub.add_argument("--split", default="pristine-unseen-tables", help="WTQ TSV split name")
+    pub.add_argument("--planner", choices=["auto", "llm", "baseline"], default="baseline")
+    pub.add_argument("--model", default=None, help="Ollama model name (overrides VERA_MODEL)")
+    pub.add_argument("--arm", choices=["plan", "plan-no-repair", "direct-sql", "direct-answer"], default="plan")
+    pub.add_argument("--limit", type=int, default=None, help="maximum questions to evaluate")
+    pub.add_argument("--log", type=Path, default=None, help="write one JSONL record per question here")
+    pub.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
     args = parser.parse_args(argv)
 
     if args.command == "serve":
@@ -236,11 +250,32 @@ def main(argv: list[str] | None = None) -> int:
         try:
             seeds = parse_seeds(args.seeds) if args.seeds else [args.seed]
             families = parse_families(args.families) if args.families else None
+            planner = choose_planner(args.planner, model=args.model)
+            text = run_eval(planner, per_family=args.per_family, seeds=seeds, families=families,
+                            log=args.log, arm=args.arm)
         except ValueError as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
-        planner = choose_planner(args.planner, model=args.model)
-        text = run_eval(planner, per_family=args.per_family, seeds=seeds, families=families, log=args.log)
+        print(text)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+        return 0
+    if args.command == "eval-compare":
+        from vera.evals.compare import compare_logs
+        text = compare_logs(args.logs)
+        print(text)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+        return 0
+    if args.command == "eval-public":
+        from vera.evals.public import run_public_eval
+        try:
+            planner = choose_planner(args.planner, model=args.model)
+            text = run_public_eval(planner, wtq_dir=args.wtq_dir, split=args.split,
+                                   arm=args.arm, limit=args.limit, log=args.log)
+        except (ValueError, FileNotFoundError) as exc:
+            print(exc.args[0] if exc.args else exc, file=sys.stderr)
+            return 2
         print(text)
         if args.out:
             args.out.write_text(text, encoding="utf-8")

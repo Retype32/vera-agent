@@ -44,20 +44,66 @@ A plan is {"steps": [step, ...]}. The last step is the answer. Each step has:
 
 Rules:
 - Use only the column names listed. Use values exactly as listed. Dates are "YYYY-MM-DD".
-- To list rows, use a step with "filter" and no "measures". To rank groups, group, measure, order, limit.
-- A share or rate is two measures and a "compute" with "div".
+- To count rows (including filtered counts like "how many orders have units over 10?"), \
+use "measures": [{"fn": "count", "as": "count"}] (never "select").
+- To count unique values ("how many different / distinct / unique <col>?"), \
+use "measures": [{"fn": "count_distinct", "col": "<col>", "as": "distinct_count"}] (never "select").
+- For "where is <measure> greatest/highest/lowest, looking at each <group>?" or \
+"which <group> has the highest total <measure>?", group by <group>, aggregate with "fn": "sum", \
+sort by that sum, and set "limit": 1 (do not use row-level "max").
+- When a question asks for two or more measures ("total X and total Y"), put all requested measures in "measures".
+- For relative dates ("last month", "this month", "last year"), use "op": "between" with the \
+exact ["YYYY-MM-DD", "YYYY-MM-DD"] bounds stated in the report card.
+- To list rows, use "select" with "filter" and no "measures". A share or rate is two measures and "compute": "div".
 - Use "chat" only for conversation without figures. For a data question outside the report, reply "cannot_answer".
 
-Example. Columns: store (text), day (date), declared (decimal), counted (decimal), diff (decimal).
-Question: which three stores had the most deposits with a difference, and how much was off?
-{"action": "plan", "plan": {"steps": [{"id": "by_store", "filter": [{"col": "diff", "op": "ne", "value": 0}], \
-"group_by": ["store"], "measures": [{"fn": "count", "as": "deposits_off"}, \
+Example 1. Columns: depot (text), dispatched (date), declared (decimal), counted (decimal), diff (decimal).
+Question: which three depots had the most shipments with a difference, and how much was off?
+{"action": "plan", "plan": {"steps": [{"id": "by_depot", "filter": [{"col": "diff", "op": "ne", "value": 0}], \
+"group_by": ["depot"], "measures": [{"fn": "count", "as": "shipments_off"}, \
 {"fn": "sum", "col": "diff", "abs": true, "as": "amount_off"}], \
-"order_by": [{"by": "deposits_off", "dir": "desc"}], "limit": 3}]}}"""
+"order_by": [{"by": "shipments_off", "dir": "desc"}], "limit": 3}]}}
+
+Example 2. Question: How many shipments have declared over 100?
+{"action": "plan", "plan": {"steps": [{"id": "counts", "filter": [{"col": "declared", "op": "gt", "value": 100}], \
+"measures": [{"fn": "count", "as": "matching_shipments"}]}]}}
+
+Example 3. Question: How many different depots are there?
+{"action": "plan", "plan": {"steps": [{"id": "uniq", \
+"measures": [{"fn": "count_distinct", "col": "depot", "as": "distinct_depots"}]}]}}
+
+Example 4 (card says last month: 2026-06-01 to 2026-06-30). Question: Where is counted greatest, looking at each depot?
+{"action": "plan", "plan": {"steps": [{"id": "top_depot", "group_by": ["depot"], \
+"measures": [{"fn": "sum", "col": "counted", "as": "total_counted"}], \
+"order_by": [{"by": "total_counted", "dir": "desc"}], "limit": 1}]}}
+
+Example 5 (card says last month: 2026-06-01 to 2026-06-30). \
+Question: What are the total counted and total diff last month?
+{"action": "plan", "plan": {"steps": [{"id": "last_mo", \
+"filter": [{"col": "dispatched", "op": "between", "value": ["2026-06-01", "2026-06-30"]}], \
+"measures": [{"fn": "sum", "col": "counted", "as": "total_counted"}, \
+{"fn": "sum", "col": "diff", "as": "total_diff"}]}]}}"""
 
 
 class Chat(Protocol):
     def chat(self, messages: list[dict[str, str]], schema: dict[str, Any] | None = None) -> str: ...
+
+
+def _calendar_context(today: dt.date) -> str:
+    """Explicit ISO date bounds for common relative expressions relative to `today`."""
+    this_start = today.replace(day=1)
+    if today.month == 12:
+        this_end = dt.date(today.year, 12, 31)
+    else:
+        this_end = dt.date(today.year, today.month + 1, 1) - dt.timedelta(days=1)
+    last_end = this_start - dt.timedelta(days=1)
+    last_start = last_end.replace(day=1)
+    prev_year = today.year - 1
+    return (
+        f"this month: {this_start.isoformat()} to {this_end.isoformat()}; "
+        f"last month: {last_start.isoformat()} to {last_end.isoformat()}; "
+        f"last year: {prev_year}-01-01 to {prev_year}-12-31"
+    )
 
 
 def card(report: Report, today: dt.date | None = None) -> str:
@@ -86,7 +132,8 @@ def card(report: Report, today: dt.date | None = None) -> str:
         if c.note:
             bits.append(c.note)
         lines.append(f"- {c.name} ({'; '.join(bits)})")
-    lines.append(f"Today is {(today or dt.date.today()).isoformat()}.")
+    ref = today or dt.date.today()
+    lines.append(f"Today is {ref.isoformat()} ({_calendar_context(ref)}).")
     return "\n".join(lines)
 
 

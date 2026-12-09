@@ -27,7 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from vera import synth
-from vera.agent import Agent, Answer
+from vera.agent import MAX_REPAIRS, Agent, Answer
+from vera.evals import arms
 from vera.planner.base import Planner
 from vera.planner.llm import LLMPlanner
 from vera.report import Report, ingest
@@ -224,10 +225,36 @@ def _pct(part: int, whole: int) -> str:
     return f"{100 * part / whole:.1f}%" if whole else "—"
 
 
+def _iter_llm_planners(planner: Any) -> list[LLMPlanner]:
+    found: list[LLMPlanner] = []
+    queue = [planner]
+    seen: set[int] = set()
+    while queue:
+        node = queue.pop(0)
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, LLMPlanner):
+            found.append(node)
+        for attr in ("primary", "fallback"):
+            child = getattr(node, attr, None)
+            if child is not None:
+                queue.append(child)
+    return found
+
+
 def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
              folder: Path | None = None, *, seeds: Sequence[int] | None = None,
-             families: Sequence[str] | None = None, log: Path | None = None) -> str:
+             families: Sequence[str] | None = None, log: Path | None = None,
+             arm: str = "plan") -> str:
     """Write the made-up reports, read every one, ask every question; return the results as Markdown."""
+    if arm not in arms.ARMS:
+        valid = ", ".join(arms.ARMS)
+        raise ValueError(f"Unknown eval arm '{arm}'. Valid arms: {valid}.")
+    chat = arms.extract_chat(planner)
+    if arm in ("direct-sql", "direct-answer") and chat is None:
+        raise ValueError(f"Evaluation arm '{arm}' requires a language model planner (--planner llm or auto).")
+
     chosen_seeds = list(seeds) if seeds is not None else [seed]
     chosen_families = list(families) if families is not None else list(synth.FAMILIES)
     unknown = [f for f in chosen_families if f not in synth.FAMILIES]
@@ -237,12 +264,11 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
     if not chosen_seeds:
         raise ValueError("At least one seed is needed.")
 
-    previous_today: dt.date | None = None
-    pinned_today = isinstance(planner, LLMPlanner) and planner.today is None
-    if pinned_today:
-        assert isinstance(planner, LLMPlanner)
-        previous_today = planner.today
-        planner.today = SYNTH_TODAY
+    pinned: list[tuple[LLMPlanner, dt.date | None]] = []
+    for node in _iter_llm_planners(planner):
+        if node.today is None:
+            pinned.append((node, node.today))
+            node.today = SYNTH_TODAY
 
     try:
         with ExitStack() as stack:
@@ -252,7 +278,8 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                 log.parent.mkdir(parents=True, exist_ok=True)
                 log_handle = stack.enter_context(log.open("w", encoding="utf-8"))
             store = Store()
-            agent = Agent(store, planner)
+            agent = Agent(store, planner, managerial=False,
+                          max_repairs=(MAX_REPAIRS if arm == "plan" else 0))
             reading: dict[str, list[dict[str, bool]]] = defaultdict(list)
             misread: list[str] = []
             answering: dict[tuple[str, str], Counter] = defaultdict(Counter)
@@ -291,7 +318,12 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                     asked.add((current_seed, item.truth.family, data_set))
                     for question in item.truth.questions:
                         started = time.perf_counter()
-                        answer = agent.ask(report, question.text)
+                        if arm == "direct-sql":
+                            answer = arms.ask_direct_sql(store, report, question.text, chat, today=SYNTH_TODAY)
+                        elif arm == "direct-answer":
+                            answer = arms.ask_direct_answer(store, report, question.text, chat, today=SYNTH_TODAY)
+                        else:
+                            answer = agent.ask(report, question.text)
                         elapsed = time.perf_counter() - started
                         seconds.append(elapsed)
                         grade = grade_answer(question, answer)
@@ -322,6 +354,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                                 "kind": question.kind,
                                 "question": question.text,
                                 "planner": planner.name,
+                                "arm": arm,
                                 "status": answer.status,
                                 "grade": grade,
                                 "detail": detail,
@@ -339,14 +372,14 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                             log_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                             log_handle.flush()
     finally:
-        if pinned_today:
-            assert isinstance(planner, LLMPlanner)
-            planner.today = previous_today
+        for node, prev in pinned:
+            node.today = prev
 
     seed_label = (f"seed {chosen_seeds[0]}" if len(chosen_seeds) == 1
                   else f"seeds {', '.join(str(s) for s in chosen_seeds[:5])}"
                   + (f" … ({len(chosen_seeds)} total)" if len(chosen_seeds) > 5 else ""))
-    lines = [f"# Vera evaluation — planner `{planner.name}`", "",
+    arm_suffix = f" (arm: `{arm}`)" if arm != "plan" else ""
+    lines = [f"# Vera evaluation — planner `{planner.name}`{arm_suffix}", "",
              f"{total_files} made-up report files ({len(chosen_families)} kinds × {per_family} data sets × "
              f"{len(synth.VARIANTS)} layouts), {seed_label}. No real data. Each report is used as read, with "
              "one thing confirmed as a person would: what a row is called.", "", "## Reading", "",
