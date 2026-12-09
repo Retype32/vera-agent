@@ -6,9 +6,9 @@ Corpus: 4 multi-sheet workbooks (24 remembered data sheets across 6 report categ
 
 | Mode | Queries | Recall@1 | Recall@3 | MRR | Median ms |
 |---|---:|---:|---:|---:|---:|
-| Lexical (SQL TF-IDF + Jaro-Winkler) | 62 | 95.2% | 95.2% | 0.955 | 14.28 |
-| Dense (hash:512) | 62 | 88.7% | 88.7% | 0.899 | 35.43 |
-| Hybrid (Lexical + Dense RRF) | 62 | 95.2% | 95.2% | 0.953 | 54.91 |
+| Lexical (SQL TF-IDF + Jaro-Winkler) | 62 | 95.2% | 95.2% | 0.955 | 14.64 |
+| Dense (hash:512) | 62 | 88.7% | 88.7% | 0.899 | 35.40 |
+| Hybrid (Lexical + Dense RRF) | 62 | 95.2% | 95.2% | 0.953 | 53.76 |
 
 ## Recall@1 by query type
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -78,12 +79,15 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
     session = session or Session()
     app = FastAPI(title="Vera", docs_url=None, redoc_url=None, openapi_url=None)
     kept: dict[str, Memory] = {"memory": memory} if memory else {}
+    mem_lock = threading.RLock()
+    session_lock = threading.RLock()
 
     def mem() -> Memory:
         """The memory is opened on first use, so a session that never uses it never touches the disk."""
-        if "memory" not in kept:
-            kept["memory"] = Memory()
-        return kept["memory"]
+        with mem_lock:
+            if "memory" not in kept:
+                kept["memory"] = Memory()
+            return kept["memory"]
 
     async def received(file: UploadFile) -> tuple[str, bytes]:
         name = Path(file.filename or "report").name
@@ -111,11 +115,12 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / safe
             path.write_bytes(content)
-            try:
-                report = session.load(path)
-            except CoreError as exc:
-                raise HTTPException(422, f"I could not read a table from that file: {exc}") from exc
-        return report.to_dict()
+            with session_lock:
+                try:
+                    report = session.load(path)
+                except CoreError as exc:
+                    raise HTTPException(422, f"I could not read a table from that file: {exc}") from exc
+                return report.to_dict()
 
     @app.get("/api/reports")
     def reports() -> list[dict[str, Any]]:
@@ -128,67 +133,74 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
 
     @app.post("/api/reports/{report_id}/profile")
     def edit_profile(report_id: str, edits: Edits) -> dict[str, Any]:
-        report = report_or_404(report_id)
-        try:
-            profiles.apply_edits(report.profile, edits.model_dump(exclude_none=True))
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        profiles.remember(report.profile)
-        return report.to_dict()
+        with session_lock:
+            report = report_or_404(report_id)
+            try:
+                profiles.apply_edits(report.profile, edits.model_dump(exclude_none=True))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            profiles.remember(report.profile)
+            return report.to_dict()
 
     @app.post("/api/reports/{report_id}/ask")
     def ask(report_id: str, body: Question) -> dict[str, Any]:
-        report_or_404(report_id)
-        return session.ask(report_id, body.question).to_dict()
+        with session_lock:
+            report_or_404(report_id)
+            return session.ask(report_id, body.question).to_dict()
 
     @app.post("/api/reports/{report_id}/investigate")
     def investigate_report(report_id: str, body: InvestigateRequest) -> dict[str, Any]:
-        rep = report_or_404(report_id)
-        case = run_investigation(
-            session.store, rep, body.question, session.planner,
-            max_steps=body.max_steps, wording_chat=getattr(session.planner, "chat", None),
-        )
-        return case.to_dict()
+        with session_lock:
+            rep = report_or_404(report_id)
+            case = run_investigation(
+                session.store, rep, body.question, session.planner,
+                max_steps=body.max_steps, wording_chat=getattr(session.planner, "chat", None),
+            )
+            return case.to_dict()
 
     @app.get("/api/reports/{report_id}/audit")
     def audit(report_id: str) -> list[dict[str, Any]]:
-        return [f.to_dict() for f in audits.run(session.store, report_or_404(report_id))]
+        with session_lock:
+            return [f.to_dict() for f in audits.run(session.store, report_or_404(report_id))]
 
     @app.get("/api/reports/{report_id}/rows")
     def rows(report_id: str, rows: str) -> dict[str, Any]:
-        report = report_or_404(report_id)
-        try:
-            wanted = [int(r) for r in rows.split(",") if r.strip()][:200]
-        except ValueError as exc:
-            raise HTTPException(422, "rows must be numbers separated by commas") from exc
-        if not wanted:
-            return {"columns": [], "rows": []}
-        marks = ", ".join("?" for _ in wanted)
-        names, found = session.store.query(
-            f"SELECT * FROM {quote(report.table)} WHERE _row IN ({marks}) ORDER BY _row", wanted)
-        return {"columns": names, "rows": [[plain(v) for v in row] for row in found]}
+        with session_lock:
+            report = report_or_404(report_id)
+            try:
+                wanted = [int(r) for r in rows.split(",") if r.strip()][:200]
+            except ValueError as exc:
+                raise HTTPException(422, "rows must be numbers separated by commas") from exc
+            if not wanted:
+                return {"columns": [], "rows": []}
+            marks = ", ".join("?" for _ in wanted)
+            names, found = session.store.query(
+                f"SELECT * FROM {quote(report.table)} WHERE _row IN ({marks}) ORDER BY _row", wanted)
+            return {"columns": names, "rows": [[plain(v) for v in row] for row in found]}
 
     @app.post("/api/reports/{report_id}/solve")
     def solve(report_id: str, body: SolveRequest) -> dict[str, Any]:
-        report = report_or_404(report_id)
-        column = report.profile.column(body.column)
-        if column is None or column.type not in ("int", "decimal"):
-            raise HTTPException(422, "Choose a column of amounts.")
-        _, found = session.store.query(
-            f"SELECT _row, {quote(column.name)} FROM {quote(report.table)} WHERE {quote(column.name)} IS NOT NULL")
-        items = [{"id": row[0], "amount": f"{row[1]:.2f}"} for row in found]
-        try:
-            return core.solve(items, body.target.replace(",", ""), body.tolerance, body.max_items)
-        except CoreError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        with session_lock:
+            report = report_or_404(report_id)
+            column = report.profile.column(body.column)
+            if column is None or column.type not in ("int", "decimal"):
+                raise HTTPException(422, "Choose a column of amounts.")
+            _, found = session.store.query(
+                f"SELECT _row, {quote(column.name)} FROM {quote(report.table)} WHERE {quote(column.name)} IS NOT NULL")
+            items = [{"id": row[0], "amount": f"{row[1]:.2f}"} for row in found]
+            try:
+                return core.solve(items, body.target.replace(",", ""), body.tolerance, body.max_items)
+            except CoreError as exc:
+                raise HTTPException(422, str(exc)) from exc
 
     # ------------------------------------------------------------ memory --
 
     def known(report_id: str) -> str:
-        try:
-            return mem().resolve(report_id)
-        except KeyError as exc:
-            raise HTTPException(404, exc.args[0]) from exc
+        with mem_lock:
+            try:
+                return mem().resolve(report_id)
+            except KeyError as exc:
+                raise HTTPException(404, exc.args[0]) from exc
 
     @app.post("/api/memory")
     async def remember(file: UploadFile = File(...)) -> list[dict[str, Any]]:  # noqa: B008
@@ -196,16 +208,19 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / safe
             path.write_bytes(content)
-            return [r.to_dict() for r in mem().remember(path)]
+            with mem_lock:
+                return [r.to_dict() for r in mem().remember(path)]
 
     @app.get("/api/memory")
     def remembered() -> list[dict[str, Any]]:
-        return mem().reports()
+        with mem_lock:
+            return mem().reports()
 
     @app.get("/api/memory/info")
     def memory_info() -> dict[str, Any]:
-        m = mem()
-        return {"embedder": m.embedder.name if m.embedder else "none", "reports": len(m.reports())}
+        with mem_lock:
+            m = mem()
+            return {"embedder": m.embedder.name if m.embedder else "none", "reports": len(m.reports())}
 
     @app.get("/api/memory/search")
     def search(
@@ -213,24 +228,29 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
         limit: int = Query(default=10, ge=1, le=100),
         mode: str = Query(default="hybrid", pattern="^(hybrid|lexical|dense)$"),
     ) -> list[dict[str, Any]]:
-        return [h.to_dict() for h in mem().search(q, limit, mode=mode)]
+        with mem_lock:
+            return [h.to_dict() for h in mem().search(q, limit, mode=mode)]
 
     @app.post("/api/memory/ask")
     def ask_memory(body: MemoryQuestion) -> dict[str, Any]:
-        report_id = known(body.report) if body.report else None
-        return mem().ask(body.question, session.planner, report_id).to_dict()
+        with mem_lock:
+            report_id = known(body.report) if body.report else None
+            return mem().ask(body.question, session.planner, report_id).to_dict()
 
     @app.get("/api/memory/{report_id}")
     def remembered_one(report_id: str) -> dict[str, Any]:
-        return mem().summary(known(report_id))
+        with mem_lock:
+            return mem().summary(known(report_id))
 
     @app.get("/api/memory/{report_id}/columns")
     def remembered_columns(report_id: str) -> list[dict[str, Any]]:
-        return mem().columns(known(report_id))
+        with mem_lock:
+            return mem().columns(known(report_id))
 
     @app.get("/api/memory/{report_id}/brief")
     def remembered_brief(report_id: str) -> dict[str, Any]:
-        return mem().brief(known(report_id)).to_dict()
+        with mem_lock:
+            return mem().brief(known(report_id)).to_dict()
 
     @app.get("/api/memory/{report_id}/rows")
     def remembered_rows(report_id: str, offset: int = Query(default=0, ge=0),
@@ -242,15 +262,17 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
             if not sep:
                 raise HTTPException(422, f"where takes column:value, not '{item}'")
             pairs[column] = value
-        try:
-            return mem().rows(known(report_id), offset, limit, pairs or None, contains)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        with mem_lock:
+            try:
+                return mem().rows(known(report_id), offset, limit, pairs or None, contains)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
 
     @app.delete("/api/memory/{report_id}")
     def forget(report_id: str) -> dict[str, Any]:
-        mem().forget(known(report_id))
-        return {"ok": True}
+        with mem_lock:
+            mem().forget(known(report_id))
+            return {"ok": True}
 
     @app.exception_handler(CoreError)
     async def core_failed(_, exc: CoreError) -> JSONResponse:

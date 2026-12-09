@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import csv
 from decimal import Decimal
 
@@ -151,3 +152,24 @@ def test_the_memory_over_http(tmp_path):
     assert client.get("/api/memory/zzz").status_code == 404
     assert client.delete(f"/api/memory/{report_id}").json() == {"ok": True}
     memory.close()
+
+
+def test_memory_http_concurrent_requests(tmp_path):
+    memory = Memory(tmp_path / "c.duckdb")
+    try:
+        client = TestClient(create_app(Session(BaselinePlanner()), memory))
+        path = write_csv(tmp_path, SHOP, "shop.csv")
+        with path.open("rb") as handle:
+            done = client.post("/api/memory", files={"file": ("shop.csv", handle, "text/csv")}).json()
+        report_id = done[0]["id"]
+        endpoints = [
+            "/api/memory/info",
+            "/api/memory",
+            f"/api/memory/{report_id}/brief",
+            f"/api/memory/{report_id}/columns",
+        ] * 3
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            responses = list(pool.map(client.get, endpoints))
+        assert [r.status_code for r in responses] == [200] * 12
+    finally:
+        memory.close()

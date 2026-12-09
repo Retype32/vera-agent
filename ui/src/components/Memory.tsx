@@ -111,7 +111,7 @@ export function Memory() {
     setSearching(true);
     setError(null);
     try {
-      const res = await api.memorySearch(trimmed, selectedMode, 10);
+      const res = await api.memorySearch(trimmed, selectedMode, 4);
       setHits(res);
       setSearchedQuery(trimmed);
     } catch (e) {

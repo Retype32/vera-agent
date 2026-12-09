@@ -39,4 +39,4 @@
 | ledger | 100 | 92.0% | 0.0% | 8.0% |
 | expenses (held out) | 100 | 92.0% | 0.0% | 8.0% |
 
-Median time per question: 0.02 s (slowest 0.16 s).
+Median time per question: 0.01 s (slowest 0.03 s).

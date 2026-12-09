@@ -36,26 +36,28 @@ passages to use; checked plans compute the figures, in the MVP and in the RAG al
 The claim to test is that verification moves errors from "wrong" to "declined", and that
 this matters more for audit work than raw coverage does.
 
-## What exists (v0.1)
+## What exists (v0.3)
 
 | Stage | Where | State |
 |---|---|---|
-| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts |
+| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts; 10/10 on held-out domains |
 | Roles and relations | `agent/vera/profile.py` | built; finds `a = b − c`, `a = b + c`, sums of runs, equal columns |
 | Self-check | `profile.check_totals`, relations | built |
 | Remember confirmed readings | `profile.remember / recall` | built; matches by columns, tolerates a missing column |
-| Plan language, checker, compiler | `core/src/plan.rs` | built |
-| Rule-based planner | `agent/vera/planner/baseline.py` | built; declines what it does not understand |
-| Local-model planner | `agent/vera/planner/llm.py`, `llm/ollama.py` | built and measured on 4 Qwen models (`qwen3.5:4b` leads at 82.8% right / 6.2% wrong; fallback in `--planner auto`) |
-| Agent loop with repair | `agent/vera/agent.py` | built |
+| Plan language, checker, compiler | `core/src/plan.rs` | built; per-report JSON Schema + parameterised DuckDB SQL |
+| Rule-based planner | `agent/vera/planner/baseline.py` | built; declines what it does not understand (`0.0%` wrong) |
+| Local-model planner | `agent/vera/planner/llm.py`, `llm/ollama.py` | built; calendar-anchored prompt, 5 few-shot examples, 4 Qwen models benchmarked (`qwen3.5:4b` leads) |
+| Agent loop with repair | `agent/vera/agent.py` | built; configurable `max_repairs` |
+| Bounded investigations | `agent/vera/investigate.py` | built; 1–6 verified steps → auditable `CaseFile`, CLI + HTTP + UI |
 | Audit rules | `sql/rules/`, `agent/vera/audit.py` | built: identical rows, repeated entries, relation breaks, outliers, broken pairings |
 | Rows that add up to a figure | `core/src/solve.rs` | built |
-| Web page | `ui/` | built |
+| Web page | `ui/` | built: Reading, Ask, Investigate, Audit, and Library (Hybrid RAG) tabs |
 | Every sheet of a workbook | `core/src/grid.rs` (`sheets`), `agent/vera/memory.py` | built; sheets with no table are passed over |
 | Categories | `agent/vera/categorize.py` | built; six of six made-up kinds placed right |
 | Manager's brief | `agent/vera/insights.py` | built: headline, breakdowns with A/B/C classes, trend, exceptions, checks, attention |
-| Memory | `agent/vera/memory.py` | built: one DuckDB file, word index, slices, export; see [memory.md](memory.md) |
-| Made-up data and evaluation | `agent/vera/synth`, `agent/vera/evals` | built |
+| Memory & Hybrid RAG retrieval | `agent/vera/memory.py`, `retrieve.py` | built: single DuckDB file, SQL TF-IDF + Jaro-Winkler, `mem_embeddings` (`HashEmbedder` / `OllamaEmbedder`), RRF fusion; see [memory.md](memory.md) |
+| Docker quickstart | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | built: multi-stage image + loopback-bound Compose (`127.0.0.1:8756`) |
+| Made-up data, ablations & evals | `agent/vera/synth`, `agent/vera/evals/` | built: synthetic 600Q, ablation arms (`eval-compare`), 100Q held-out + WTQ (`eval-public`), retrieval R@k (`eval-retrieval`) |
 
 ## The plan language
 
@@ -181,20 +183,51 @@ cannot emit a plan about a column that is not there.
   validates against both the current verified dossier and prior verified turns in the
   thread — accepting accurate human shorthands (`€289k`, `60%`) while still blocking every
   invented figure, with one automatic retry before falling back to structured code wording.
+* **Calendar-anchored schema cards and schema-agnostic few-shot prompts.** `LLMPlanner`
+  appends exact ISO calendar bounds (`_calendar_context`) for relative date resolution
+  (`this month`, `last month`, `last year`) and pairs strict per-report JSON Schema
+  constraints with five domain-independent few-shot examples targeting filtered counts,
+  distinct counts, group-sum rankings, multi-measure queries, and relative dates (`evals`
+  also pins `FallbackPlanner`'s clock to `SYNTH_TODAY`).
+* **Controlled ablation arms confined strictly to evaluation (`agent/vera/evals/arms.py`).**
+  `vera eval` and `vera eval-public` support four comparison arms (`plan`, `plan-no-repair`,
+  `direct-sql`, `direct-answer`) alongside `vera eval-compare` to measure how verified
+  planning and checker repair affect coverage, wrong-answer rates, and latency. Both
+  `direct-sql` (read-only `SELECT`/`WITH` on disposable stores) and `direct-answer` live
+  strictly inside `vera.evals.arms` and are never exposed in production `Agent`, `Session`,
+  CLI, or HTTP endpoints.
+* **Domain-independent held-out evaluation and WikiTableQuestions loader.** `vera eval-public`
+  benchmarks Vera's deterministic reading and answering across 10 unseen domains (100
+  questions spanning direct, reworded, and unanswerable tiers) plus optional local
+  WikiTableQuestions TSV splits (`--wtq-dir`), isolating generalisation from the six synthetic
+  report families.
+* **Hybrid RAG retrieval behind a swappable `Embedder` interface.** `agent/vera/memory.py`
+  fuses SQL TF-IDF + Jaro-Winkler lexical scoring with dense cosine vectors stored in DuckDB
+  `mem_embeddings` using Reciprocal Rank Fusion (`rrf_fuse`, `RRF_K = 60`,
+  `MIN_DENSE_COSINE = 0.17`). Offline `HashEmbedder` (`dim = 512`) is the zero-download
+  default; loopback-only `OllamaEmbedder` (`nomic-embed-text`) plugs into the same `Embedder`
+  protocol via `VERA_EMBEDDER=ollama|auto` while preserving the AST-enforced single-module
+  network boundary.
+* **Bounded multi-step investigations with figure-checked conclusions.**
+  `agent/vera/investigate.py` executes 1–6 steps of plan → inspect verified rows →
+  follow-up and emits an auditable `CaseFile` linking each claim to its checked plan,
+  parameterised SQL, and source file rows. When driven by a local model, any synthesised
+  conclusion is validated by `answer.check_figures` against verified step outputs and falls
+  back to deterministic code synthesis on mismatch.
 
 ## Next steps, in order
 
-1. **Run the model.** On a PC with Ollama: `vera eval --planner llm`. Record right / wrong
-   / declined and seconds per question for two or three small models. This is the first
-   real result.
-2. **Held-out data.** Reports and questions not written by the author: a set of real-shaped
-   exports redrawn with made-up values, and a public table question-answering set adapted
-   to the same grading.
-3. **The two comparison arms**: the same model writing SQL, and answering directly.
-4. **Investigations**: a loop in which the agent reads its own result and decides the next
-   plan, with a budget and a final case file linking each claim to rows.
-5. **Reading**: two-row headers, several tables per sheet, PDF tables.
-6. **Model help in profiling**: proposed labels and synonyms, confirmed by a person.
+1. **Run the GPU ablations and neural-embedding evals.** On a PC with Ollama + GPU: re-run
+   `qwen3.5:4b` with the upgraded calendar/few-shot prompt, measure `--arm plan-no-repair`,
+   `direct-sql`, and `direct-answer` via `vera eval-compare`, run `vera eval-public --planner llm`,
+   and compare `HashEmbedder` against `ollama:nomic-embed-text` (`vera eval-retrieval --embedder ollama`).
+2. **CPU-only 8 GB timings.** Record latency and peak RAM on an 8 GB CPU-only machine
+   alongside DuckDB.
+3. **Complex layouts.** Two-row headers, several tables per sheet, tables with no header,
+   PDF tables.
+4. **Model help in profiling.** Proposed column labels and synonyms, confirmed by a person.
+5. **Native Windows verification.** Exercise `setup.bat`, `run_vera.bat`, and the CI Windows
+   bundle on a Windows PC.
 
 ## Windows
 

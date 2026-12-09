@@ -94,3 +94,70 @@ Markdown evaluation report.
 - Among models that meet the wrong-answer bar, prefer higher `right` coverage (especially
   on `reworded` and the held-out `expenses` family), lower median latency, and a memory
   footprint that fits comfortably inside 8 GB RAM alongside DuckDB and the OS.
+
+## 6. Re-run upgraded prompt and `--planner auto`
+
+`LLMPlanner` now includes exact ISO calendar context (`this month`, `last month`, `last year`)
+and five schema-agnostic few-shot examples. Re-run `qwen3.5:4b` and `--planner auto` (rules first,
+model fallback) on locked seed 7 to measure the improvement over the zero-shot baseline:
+
+**Windows (PowerShell):**
+```powershell
+agent\.venv\Scripts\vera.exe eval --planner llm --model qwen3.5:4b --log work\eval-qwen3.5-4b-v2.jsonl --out docs\eval-llm-qwen3.5-4b-v2.md
+agent\.venv\Scripts\vera.exe eval --planner auto --model qwen3.5:4b --log work\eval-auto-qwen3.5-4b.jsonl --out docs\eval-auto-qwen3.5-4b.md
+```
+
+**Linux / macOS / WSL:**
+```bash
+agent/.venv/bin/vera eval --planner llm --model qwen3.5:4b --log work/eval-qwen3.5-4b-v2.jsonl --out docs/eval-llm-qwen3.5-4b-v2.md
+agent/.venv/bin/vera eval --planner auto --model qwen3.5:4b --log work/eval-auto-qwen3.5-4b.jsonl --out docs/eval-auto-qwen3.5-4b.md
+```
+
+## 7. Controlled ablation arms and side-by-side comparison
+
+Compare four experimental arms on locked seed 7 (`plan`, `plan-no-repair`, `direct-sql`, and
+`direct-answer`) and aggregate the logs into a Markdown comparison table with `vera eval-compare`:
+
+**Windows (PowerShell):**
+```powershell
+agent\.venv\Scripts\vera.exe eval --planner llm --model qwen3.5:4b --arm plan --log work\arm-plan.jsonl
+agent\.venv\Scripts\vera.exe eval --planner llm --model qwen3.5:4b --arm plan-no-repair --log work\arm-no-repair.jsonl
+agent\.venv\Scripts\vera.exe eval --planner llm --model qwen3.5:4b --arm direct-sql --log work\arm-direct-sql.jsonl
+agent\.venv\Scripts\vera.exe eval --planner llm --model qwen3.5:4b --arm direct-answer --log work\arm-direct-answer.jsonl
+agent\.venv\Scripts\vera.exe eval-compare work\arm-plan.jsonl work\arm-no-repair.jsonl work\arm-direct-sql.jsonl work\arm-direct-answer.jsonl --out docs\eval-compare.md
+```
+
+**Linux / macOS / WSL:**
+```bash
+agent/.venv/bin/vera eval --planner llm --model qwen3.5:4b --arm plan --log work/arm-plan.jsonl
+agent/.venv/bin/vera eval --planner llm --model qwen3.5:4b --arm plan-no-repair --log work/arm-no-repair.jsonl
+agent/.venv/bin/vera eval --planner llm --model qwen3.5:4b --arm direct-sql --log work/arm-direct-sql.jsonl
+agent/.venv/bin/vera eval --planner llm --model qwen3.5:4b --arm direct-answer --log work/arm-direct-answer.jsonl
+agent/.venv/bin/vera eval-compare work/arm-plan.jsonl work/arm-no-repair.jsonl work/arm-direct-sql.jsonl work/arm-direct-answer.jsonl --out docs/eval-compare.md
+```
+
+## 8. Public held-out and neural-embedding Hybrid RAG benchmarks
+
+Benchmark `qwen3.5:4b` on the bundled 100-question held-out suite (or an unpacked
+WikiTableQuestions directory via `--wtq-dir`), and compare offline `hash:512` vectors against
+local Ollama neural embeddings (`nomic-embed-text`):
+
+**Windows (PowerShell):**
+```powershell
+agent\.venv\Scripts\vera.exe eval-public --planner llm --model qwen3.5:4b --log work\public-llm.jsonl --out docs\eval-public-llm.md
+# Optional WikiTableQuestions split:
+# agent\.venv\Scripts\vera.exe eval-public --wtq-dir C:\path\to\WikiTableQuestions --planner llm --model qwen3.5:4b --limit 200 --log work\wtq-llm.jsonl
+
+ollama pull nomic-embed-text
+agent\.venv\Scripts\vera.exe eval-retrieval --embedder ollama --out docs\eval-retrieval-ollama.md
+```
+
+**Linux / macOS / WSL:**
+```bash
+agent/.venv/bin/vera eval-public --planner llm --model qwen3.5:4b --log work/public-llm.jsonl --out docs/eval-public-llm.md
+# Optional WikiTableQuestions split:
+# agent/.venv/bin/vera eval-public --wtq-dir /path/to/WikiTableQuestions --planner llm --model qwen3.5:4b --limit 200 --log work/wtq-llm.jsonl
+
+ollama pull nomic-embed-text
+agent/.venv/bin/vera eval-retrieval --embedder ollama --out docs/eval-retrieval-ollama.md
+```
