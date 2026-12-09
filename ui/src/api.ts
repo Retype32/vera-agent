@@ -1,0 +1,47 @@
+import type { Answer, Cell, Finding, ProfileEdits, Report, SolveResult } from "./types";
+
+/** A refusal from the service, in the service's own words. */
+export class ApiError extends Error {}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch {
+    throw new ApiError("The Vera service is not answering. Is `vera serve` still running?");
+  }
+  if (!response.ok) {
+    let detail = `The service answered ${response.status}.`;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // keep the status line
+    }
+    throw new ApiError(detail);
+  }
+  return (await response.json()) as T;
+}
+
+function json(body: unknown): RequestInit {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+export const api = {
+  health: () => call<{ ok: boolean; planner: string; reports: number }>("/api/health"),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return call<Report>("/api/reports", { method: "POST", body: form });
+  },
+  ask: (id: string, question: string) => call<Answer>(`/api/reports/${id}/ask`, json({ question })),
+  audit: (id: string) => call<Finding[]>(`/api/reports/${id}/audit`),
+  rows: (id: string, rows: number[]) =>
+    call<{ columns: string[]; rows: Cell[][] }>(`/api/reports/${id}/rows?rows=${rows.slice(0, 200).join(",")}`),
+  saveProfile: (id: string, edits: ProfileEdits) => call<Report>(`/api/reports/${id}/profile`, json(edits)),
+  solve: (id: string, column: string, target: string, tolerance: string, maxItems: number) =>
+    call<SolveResult>(
+      `/api/reports/${id}/solve`,
+      json({ column, target, tolerance: tolerance || null, max_items: maxItems }),
+    ),
+};

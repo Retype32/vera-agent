@@ -1,0 +1,42 @@
+# Vera evaluation — planner `baseline`
+
+120 made-up report files (6 kinds × 4 data sets × 5 layouts), seed 7. No real data. Each report is used as read, with one thing confirmed as a person would: what a row is called.
+
+## Reading
+
+| layout | files | header | columns | types | rows | every cell | own checks pass | all right |
+|---|---|---|---|---|---|---|---|---|
+| plain | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| preamble | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| grouped | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| sections | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| european | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| **all** | 120 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+
+## Answering
+
+600 questions over 24 reports.
+
+| questions | asked | right | wrong | declined |
+|---|---|---|---|---|
+| in the report's own words | 336 | 100.0% | 0.0% | 0.0% |
+| reworded | 192 | 77.1% | 0.0% | 22.9% |
+| not answerable from the report | 72 | 100.0% | 0.0% | 0.0% |
+
+| outcome | count | share |
+|---|---|---|
+| right | 556 | 92.7% |
+| wrong_plan | 0 | 0.0% |
+| declined_answerable | 44 | 7.3% |
+| invalid | 0 | 0.0% |
+
+| kind of report | asked | right | wrong | declined |
+|---|---|---|---|---|
+| deposits | 100 | 96.0% | 0.0% | 4.0% |
+| sales | 100 | 92.0% | 0.0% | 8.0% |
+| timesheets | 100 | 92.0% | 0.0% | 8.0% |
+| stock | 100 | 92.0% | 0.0% | 8.0% |
+| ledger | 100 | 92.0% | 0.0% | 8.0% |
+| expenses (held out) | 100 | 92.0% | 0.0% | 8.0% |
+
+Median time per question: 0.02 s (slowest 0.16 s).

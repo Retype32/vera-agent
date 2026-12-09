@@ -1,0 +1,349 @@
+"""The agent: a question in, a checked answer out, with everything it did on show.
+
+    question → planner proposes a plan → core checks it → (errors go back to the planner)
+             → store runs it → answer worded from the result
+
+The planner is the only part that guesses. Nothing it proposes runs unchecked, no
+figure in an answer comes from anywhere but a query result, and when the question
+cannot be answered from the report the agent says so.
+
+A manager's question ("how are we doing?", "what needs attention?") is not a request
+for one figure; it is answered from the brief (`vera.insights`), a fixed set of queries
+whose results are worded by code. Questions that name a figure still go to the planner.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from vera import answer as wording
+from vera import audit as audits
+from vera import insights
+from vera.engine import PlanRun, run_plan
+from vera.planner.base import Planner, Turn
+from vera.report import Report
+from vera.store import Store
+
+#: Times the planner may correct a plan the checker refused.
+MAX_REPAIRS = 2
+
+
+def _plural(noun: str, count: int) -> str:
+    if count == 1:
+        return noun
+    if noun.endswith("y") and len(noun) >= 2 and noun[-2] not in "aeiou":
+        return noun[:-1] + "ies"
+    if noun.endswith(("s", "x", "z", "ch", "sh")):
+        return noun + "es"
+    return noun + "s"
+
+
+@dataclass
+class Attempt:
+    """One proposal and what the checker made of it."""
+
+    action: str
+    plan: dict[str, Any] | None
+    message: str
+    errors: list[dict[str, str]] = field(default_factory=list)
+    raw: str | None = None
+    stats: dict[str, Any] | None = None
+
+
+@dataclass
+class Answer:
+    #: "answered", "cannot_answer", "clarify" or "error".
+    status: str
+    text: str
+    question: str
+    planner: str
+    #: The final result table, when answered.
+    columns: list[dict[str, str]] = field(default_factory=list)
+    rows: list[list[Any]] = field(default_factory=list)
+    truncated: bool = False
+    #: File rows behind the answer, when it lists rows of the report.
+    source_rows: list[int] = field(default_factory=list)
+    plan: dict[str, Any] | None = None
+    #: Every step's SQL and result, for showing the work.
+    trace: list[dict[str, Any]] = field(default_factory=list)
+    attempts: list[Attempt] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+#: Gives the brief of a report, narrowed to a measure and groups when a question names them.
+BriefSource = Callable[[Report, "str | None", "list[str]"], insights.Brief]
+
+
+#: Pure conversational follow-ups in an active thread go straight to the verified analyst voice.
+_CONVERSATIONAL_FOLLOWUP = re.compile(
+    r"^(?:"
+    r"(?:can you |could you |please )?(?:explain|elaborate|clarify|expand|break (?:it|that|this) down)"
+    r"(?: (?:it|that|this|on (?:it|that|this)))?"
+    r"(?: (?:a bit |some )?more| further| in (?:more )?detail| simply| plainly)?\??"
+    r"|(?:tell me |say |give me )(?:a bit )?more(?: about (?:it|that|this|those|them))?\??"
+    r"|(?:go on|continue|keep going)\??"
+    r"|what does (?:that|this|it) mean\??"
+    r"|why(?: (?:does (?:that|this|it) matter|"
+    r"is (?:that|this|it)(?: (?:important|bad|flagged|an issue|a problem))?))?\??"
+    r"|is (?:that|this|it) (?:bad|serious|normal|a problem|concerning|something to worry about)\??"
+    r"|where should i start\??"
+    r"|what should i (?:check|look at|do) first\??"
+    r"|(?:thanks|thank you|thx|got it|makes sense|ok|okay|great|awesome|cool|nice)[!.,\s]*"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+class Agent:
+    def __init__(self, store: Store, planner: Planner, briefs: BriefSource | None = None,
+                 managerial: bool = True, wording_chat: Any | None = None) -> None:
+        self.store = store
+        self.planner = planner
+        self.briefs = briefs or (lambda report, measure, groups: insights.build(
+            store, report, measure, groups or None))
+        #: Answer managerial questions from the brief. Off, every question goes to the planner.
+        self.managerial = managerial
+        #: Optional local model used to phrase verified summary answers conversationally (gated by check_figures).
+        self.wording_chat = wording_chat
+        self._findings_cache: dict[str, list[audits.Finding]] = {}
+
+    def _findings_for(self, report: Report) -> list[audits.Finding]:
+        if report.id not in self._findings_cache:
+            self._findings_cache[report.id] = audits.run(self.store, report)
+        return self._findings_cache[report.id]
+
+    def _history_allowed(self, report: Report, question: str, history: list[Turn] | None) -> str:
+        """All verified metadata and prior verified replies that a conversational turn may cite."""
+        parts = [
+            question,
+            report.file_name,
+            report.profile.title or "",
+            str(report.rows),
+            str(len(report.profile.columns)),
+            " ".join(c.label or c.name for c in report.profile.columns),
+        ]
+        for turn in (history or [])[-8:]:
+            parts.append(turn.question)
+            if turn.reply:
+                parts.append(turn.reply)
+        return "\n".join(parts)
+
+    def _converse(self, report: Report, question: str, history: list[Turn] | None,
+                  prior_attempts: list[Attempt] | None = None) -> Answer | None:
+        """Respond in the conversational analyst voice, grounded in the report's verified brief, audit and history."""
+        if self.wording_chat is None:
+            return None
+        brief = self.briefs(report, None, [])
+        findings = self._findings_for(report)
+        spoken, records = wording.converse_with_model(
+            self.wording_chat, question, report, brief.facts, findings, history
+        )
+        attempts = list(prior_attempts or []) + [
+            Attempt("chat", None, "", errors=r["errors"], raw=r["raw"], stats=r["stats"]) for r in records
+        ]
+        if spoken:
+            return Answer("chat", spoken, question, self.planner.name, attempts=attempts)
+        return None
+
+    def ask(self, report: Report, question: str, history: list[Turn] | None = None) -> Answer:
+        question = question.strip()
+        attempts: list[Attempt] = []
+        feedback: list[dict[str, str]] | None = None
+        run: PlanRun | None = None
+        if not question:
+            return Answer("clarify", "What would you like to know about this report?", question, self.planner.name)
+        if history and self.wording_chat is not None and _CONVERSATIONAL_FOLLOWUP.match(question):
+            replied = self._converse(report, question, history)
+            if replied is not None:
+                return replied
+        wanted = insights.intent(question) if self.managerial else None
+        if wanted is not None:
+            return self._from_brief(report, question, *wanted, history=history)
+        for _ in range(1 + MAX_REPAIRS):
+            proposal = self.planner.propose(question, report, history, feedback)
+            if proposal.action != "plan" or proposal.plan is None:
+                if feedback and any(e["code"] == "unknown_value" for e in feedback):
+                    return self._refused(question, attempts)
+                attempts.append(Attempt(proposal.action, None, proposal.message,
+                                        raw=proposal.raw, stats=proposal.stats))
+                if proposal.action == "chat":
+                    allowed = self._history_allowed(report, question, history)
+                    stray = wording.check_figures(proposal.message, [], allowed=allowed, allow_shorthand=True)
+                    # When we have the conversational analyst voice, enrich multi-turn discussion or repair stray chat.
+                    if self.wording_chat is not None and (history or stray):
+                        replied = self._converse(report, question, history, prior_attempts=attempts)
+                        if replied is not None:
+                            return replied
+                    if stray:
+                        return Answer(
+                            "cannot_answer",
+                            "I want to make sure every number I share comes straight from the report — "
+                            "ask me for a specific total, breakdown, or finding and I'll check it directly.",
+                            question, self.planner.name, attempts=attempts,
+                        )
+                    return Answer("chat", proposal.message, question, self.planner.name, attempts=attempts)
+                status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
+                return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
+            run = run_plan(self.store, report, proposal.plan)
+            attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
+                                    raw=proposal.raw, stats=proposal.stats))
+            if run.ok:
+                break
+            feedback = run.errors
+        if run is None or not run.ok:
+            return self._refused(question, attempts)
+        result = run.result
+        assert result is not None
+        source_rows: list[int] = []
+        if result.shape == "rows" and result.columns and result.columns[0]["name"] == "_row":
+            source_rows = [row[0] for row in result.rows]
+        for column in result.columns:
+            known = report.profile.column(column["name"])
+            column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
+            column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
+        notes = [w["message"] for w in run.warnings]
+        tie = self._tie_note(report, run, result)
+        if tie:
+            notes.append(tie)
+        context = insights.context_note(result.columns, result.rows, result.truncated)
+        if context:
+            notes.append(context)
+        if result.truncated:
+            notes.append(f"Only the first {len(result.rows)} rows are shown.")
+        spoken = (wording.word_with_model(self.wording_chat, question, result, report.profile, notes)
+                  if self.wording_chat is not None else None)
+        return Answer(
+            "answered", spoken or wording.render(result, report.profile), question, self.planner.name,
+            columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
+            plan=run.plan, attempts=attempts, notes=notes,
+            trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
+                    "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
+                    "truncated": s.truncated} for s in run.steps],
+        )
+
+    def _tie_note(self, report: Report, run: PlanRun, result: wording.StepResult) -> str | None:
+        """When a ranked step stops at `limit` and more rows tie at the cutoff figure, say so."""
+        if not run.plan or not result.rows:
+            return None
+        steps = run.plan.get("steps") or []
+        last_step = next((s for s in steps if s.get("id") == run.answer), None)
+        if not last_step:
+            return None
+        orders = last_step.get("order_by") or []
+        limit = last_step.get("limit")
+        if not orders or not limit or len(result.rows) < limit or len(steps) >= 6:
+            return None
+        col_index = {c["name"]: i for i, c in enumerate(result.columns)}
+        last_row = result.rows[-1]
+        if any(o["by"] not in col_index or last_row[col_index[o["by"]]] is None for o in orders):
+            return None
+        shown_tied = sum(
+            1 for row in result.rows
+            if all(row[col_index[o["by"]]] == last_row[col_index[o["by"]]] for o in orders)
+        )
+        unbounded = {k: v for k, v in last_step.items() if k not in ("limit", "order_by")}
+        taken_ids = {s.get("id") for s in steps}
+        tie_id = "_ties" if "_ties" not in taken_ids else "_ties_check"
+        prefix = [unbounded if s.get("id") == run.answer else s for s in steps]
+        check_plan = {
+            "steps": [*prefix, {
+                "id": tie_id,
+                "from": unbounded["id"],
+                "filter": [{"col": o["by"], "op": "eq", "value": last_row[col_index[o["by"]]]} for o in orders],
+                "measures": [{"fn": "count", "as": "n"}],
+            }],
+            "answer": tie_id,
+        }
+        tie_run = run_plan(self.store, report, check_plan)
+        if not tie_run.ok or not tie_run.result or not tie_run.result.rows:
+            return None
+        total_tied = int(tie_run.result.rows[0][0])
+        extra = total_tied - shown_tied
+        if extra <= 0:
+            return None
+        by_col = orders[0]["by"]
+        by_meta = result.columns[col_index[by_col]]
+        by_label = by_meta.get("label") or by_col.replace("_", " ")
+        shown_val = wording.show(last_row[col_index[by_col]], wording._kind(by_meta, report.profile))
+        if result.shape == "rows":
+            singular = report.profile.row_label or "row"
+        else:
+            groups = last_step.get("group_by") or []
+            if len(groups) == 1 and isinstance(groups[0], str):
+                col_prof = report.profile.column(groups[0])
+                singular = (col_prof.label if col_prof and col_prof.label else groups[0].replace("_", " ")).lower()
+            else:
+                singular = "group"
+        noun = _plural(singular, extra)
+        verb = "ties" if extra == 1 else "tie"
+        if limit == 1:
+            return (f"{extra} other {noun} {verb} at {by_label} = {shown_val} ({total_tied} in all); "
+                    "only the first is shown.")
+        return (f"{extra} more {noun} {verb} at {by_label} = {shown_val} ({total_tied} at that figure); "
+                f"only the first {limit} are shown.")
+
+    def _from_brief(self, report: Report, question: str, intent: str, kinds: set[str],
+                    history: list[Turn] | None = None) -> Answer:
+        """A manager's question, answered from the facts of the brief that bear on it."""
+        measure, groups = insights.mentioned(question, report)
+        brief = self.briefs(report, measure, groups)
+        if groups:
+            # A question that names a group wants that group ranked, whatever else it asks.
+            kinds = kinds | {"breakdown"}
+        facts = [f for f in brief.facts if f.kind in kinds]
+        if groups:
+            facts = [f for f in facts if f.kind != "breakdown" or f.about[0] in groups]
+        if not facts:
+            return Answer("cannot_answer", "This report has nothing to say on that: it has no amounts to rank "
+                          "or follow over time.", question, "briefing")
+        findings = self._findings_for(report) if "exceptions" in kinds else None
+        if intent == "attention":
+            table = next((f for f in facts if f.kind == "exceptions" and f.rows), facts[0])
+        else:
+            table = next((f for f in facts if f.kind in ("breakdown", "trend")), facts[0])
+        columns = []
+        for column in table.columns:
+            known = report.profile.column(column["name"])
+            columns.append(dict(column, label=(known.label if known and known.label
+                                               else column["name"].replace("_", " ")),
+                                role=known.role if known else ("measure" if column["type"] in ("int", "decimal")
+                                                               else "dimension")))
+        fallback = wording.render_brief_explanation(facts, findings)
+        spoken: str | None = None
+        attempts: list[Attempt] = []
+        if self.wording_chat is not None:
+            spoken, records = wording.explain_brief_with_model(
+                self.wording_chat, question, report, facts, findings, intent, history=history
+            )
+            attempts = [
+                Attempt("brief", None, "", errors=r["errors"], raw=r["raw"], stats=r["stats"]) for r in records
+            ]
+        note = (
+            f"A manager's question ({intent}): explained from the report's verified brief and audit rules; "
+            "every figure was checked against the results."
+            if spoken
+            else f"A manager's question ({intent}): answered from the report's brief, fixed queries worded by code."
+        )
+        return Answer(
+            "answered", spoken or fallback, question, "briefing", columns=columns,
+            rows=table.rows, attempts=attempts, notes=[note],
+            trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
+                    "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
+
+    def _refused(self, question: str, attempts: list[Attempt]) -> Answer:
+        """No valid plan after every try: say what stood in the way, in the checker's words."""
+        errors = attempts[-1].errors if attempts else []
+        unknown = [e for e in errors if e["code"] == "unknown_value"]
+        if unknown:
+            # The question names something the report does not hold: ask, do not guess.
+            return Answer("clarify", unknown[0]["message"] + " Which did you mean?", question,
+                          self.planner.name, attempts=attempts)
+        detail = errors[0]["message"] if errors else "no plan was proposed"
+        return Answer("cannot_answer", f"I could not form a valid query for that ({detail})", question,
+                      self.planner.name, attempts=attempts)
