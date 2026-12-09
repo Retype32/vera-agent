@@ -136,6 +136,8 @@ def test_the_memory_over_http(tmp_path):
         done = client.post("/api/memory", files={"file": ("shop.csv", handle, "text/csv")}).json()
     report_id = done[0]["id"]
     assert client.get("/api/memory").json()[0]["id"] == report_id
+    info = client.get("/api/memory/info").json()
+    assert info["reports"] == 1 and info["embedder"].startswith("hash:")
     assert client.get(f"/api/memory/{report_id}").json()["rows"] == 6
     assert client.get(f"/api/memory/{report_id}/brief").json()["measure"] == "sales"
     rows = client.get(f"/api/memory/{report_id}/rows", params={"where": "store:South", "limit": 1}).json()
@@ -144,6 +146,8 @@ def test_the_memory_over_http(tmp_path):
     answer = client.post("/api/memory/ask", json={"question": "What needs attention?"}).json()
     assert answer["status"] == "answered"
     assert client.get("/api/memory/search", params={"q": "cashier"}).json()[0]["ref"] == "cashier"
+    assert client.get("/api/memory/search", params={"q": "cashier", "mode": "lexical"}).json()[0]["mode"] == "lexical"
+    assert client.get("/api/memory/search", params={"q": "cashier", "mode": "dense"}).json()[0]["mode"] == "dense"
     assert client.get("/api/memory/zzz").status_code == 404
     assert client.delete(f"/api/memory/{report_id}").json() == {"ok": True}
     memory.close()

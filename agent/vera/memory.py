@@ -47,10 +47,13 @@ from vera.paths import work_dir
 from vera.planner.base import Planner, Turn
 from vera.profile import Profile
 from vera.report import Report, ingest, report_id
+from vera.retrieve import MIN_DENSE_COSINE, Embedder, choose_embedder, rrf_fuse
 from vera.store import Store, plain, quote
 
 #: Values of a column put in the word index, at most.
 INDEXED_VALUES = 1000
+#: Distinct dimension values embedded into `mem_embeddings` per column, at most.
+EMBEDDED_VALUES = 100
 #: Rows handed back in one slice, at most.
 MAX_SLICE = 5000
 #: Files read as one unnamed sheet, without asking the core for a list of sheets.
@@ -75,6 +78,8 @@ _SCHEMA = [
         layout VARCHAR, profile VARCHAR, categories VARCHAR, brief VARCHAR)""",
     """CREATE TABLE IF NOT EXISTS mem_terms (
         term VARCHAR, report_id VARCHAR, kind VARCHAR, ref VARCHAR, text VARCHAR, weight DOUBLE)""",
+    """CREATE TABLE IF NOT EXISTS mem_embeddings (
+        report_id VARCHAR, kind VARCHAR, ref VARCHAR, text VARCHAR, model VARCHAR, vector VARCHAR)""",
 ]
 
 
@@ -117,13 +122,22 @@ class Hit:
     text: str
     score: float
     words: list[str] = field(default_factory=list)
+    mode: str = "lexical"
+    lexical_score: float = 0.0
+    dense_score: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class Memory:
-    def __init__(self, path: Path | str | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | str | None = None,
+        embedder: Embedder | None = None,
+        *,
+        use_embeddings: bool = True,
+    ) -> None:
         if path is None:
             path = work_dir() / "memory.duckdb"
         self.path = str(path)
@@ -136,8 +150,12 @@ class Memory:
             self.store.db.execute(f"SET threads = {int(threads)}")
         for statement in _SCHEMA:
             self.store.db.execute(statement)
+        self.embedder: Embedder | None = (
+            None if not use_embeddings else (embedder if embedder is not None else choose_embedder())
+        )
         self._reports: dict[str, Report] = {}
         self._briefs: dict[str, Brief] = {}
+        self._vec_cache: dict[str, list[tuple[str, str, str | None, str, str, str, list[float]]]] = {}
         self.history: dict[str, list[Turn]] = {}
         self.session_id: str = uuid.uuid4().hex[:10]
         self._turns: dict[str, int] = {}
@@ -204,10 +222,12 @@ class Memory:
 
     def _save(self, report: Report, digest: str, sheet: str | None, categories: Categories, brief: Brief,
               seconds: float) -> None:
+        entries, embed_rows = self._build_index(report, sheet, categories, brief)
         db = self.store.db
         db.execute("BEGIN")
         try:
             db.execute("DELETE FROM mem_terms WHERE report_id = ?", [report.id])
+            db.execute("DELETE FROM mem_embeddings WHERE report_id = ?", [report.id])
             db.execute("DELETE FROM mem_reports WHERE id = ?", [report.id])
             db.execute(
                 "INSERT INTO mem_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -215,42 +235,94 @@ class Memory:
                  categories.report, categories.confidence, dt.datetime.now(), seconds,
                  json.dumps(report.layout), json.dumps(report.profile.to_dict()),
                  json.dumps(categories.to_dict()), json.dumps(brief.to_dict())])
-            entries = self._index(report, sheet, categories, brief)
             if entries:
                 db.executemany("INSERT INTO mem_terms VALUES (?, ?, ?, ?, ?, ?)", entries)
+            if embed_rows:
+                db.executemany("INSERT INTO mem_embeddings VALUES (?, ?, ?, ?, ?, ?)", embed_rows)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
             raise
         self._reports[report.id] = report
         self._briefs[report.id] = brief
+        self._vec_cache.clear()
 
-    def _index(self, report: Report, sheet: str | None, categories: Categories, brief: Brief) -> list[tuple]:
+    def _collect_index(self, report: Report, sheet: str | None, categories: Categories,
+                       brief: Brief) -> tuple[list[tuple], list[tuple[str, str, str, str]]]:
         entries: list[tuple] = []
+        descriptors: list[tuple[str, str, str, str]] = []
         seen: set[tuple[str, str, str]] = set()
+        seen_desc: set[tuple[str, str, str]] = set()
 
-        def add(text: str, kind: str, ref: str, shown: str | None = None) -> None:
+        def add(text: str, kind: str, ref: str, shown: str | None = None, *, embed: bool = True) -> None:
             for term in terms(text):
                 if (term, kind, ref) not in seen:
                     seen.add((term, kind, ref))
                     entries.append((term, report.id, kind, ref, shown or text, WEIGHTS[kind]))
+            if embed and text.strip():
+                display = shown or text
+                key = (kind, ref, display)
+                if key not in seen_desc:
+                    seen_desc.add(key)
+                    descriptors.append((kind, ref, display, text))
 
         about = " ".join(filter(None, [report.profile.title, report.file_name, sheet, categories.report,
                                        REPORT_NAMES[categories.report], report.profile.row_label]))
         add(about, "report", "", report.profile.title or report.file_name)
         for column in report.profile.columns:
-            words = " ".join([column.name, column.header, column.label, *column.synonyms,
+            words = " ".join([column.name.replace("_", " "), column.header, column.label, *column.synonyms,
                               categories.of(column.name) or ""])
             add(words, "column", column.name, column.label or column.header)
             if column.role in ("dimension", "id", "text", "flag") and column.type == "text":
                 q = quote(column.name)
                 _, values = self.store.query(
                     f"SELECT DISTINCT {q} FROM {quote(report.table)} WHERE {q} IS NOT NULL LIMIT {INDEXED_VALUES}")
+                embed_vals = column.role != "id" and len(values) <= EMBEDDED_VALUES
                 for (value,) in values:
-                    add(str(value), "value", column.name, str(value))
+                    add(str(value), "value", column.name, str(value), embed=embed_vals)
         for fact in brief.facts:
             add(fact.text, "fact", fact.kind, fact.title)
-        return entries
+        return entries, descriptors
+
+    def _embed_descriptors(self, report_id_str: str,
+                           descriptors: list[tuple[str, str, str, str]]) -> list[tuple]:
+        if self.embedder is None or not descriptors:
+            return []
+        vectors = self.embedder.embed([d[3] for d in descriptors])
+        return [
+            (report_id_str, kind, ref, shown, self.embedder.name, json.dumps([round(x, 6) for x in vec]))
+            for (kind, ref, shown, _), vec in zip(descriptors, vectors, strict=True)
+        ]
+
+    def _build_index(self, report: Report, sheet: str | None, categories: Categories,
+                     brief: Brief) -> tuple[list[tuple], list[tuple]]:
+        entries, descriptors = self._collect_index(report, sheet, categories, brief)
+        return entries, self._embed_descriptors(report.id, descriptors)
+
+    def _ensure_embeddings(self) -> None:
+        if self.embedder is None:
+            return
+        rows = self.store.query(
+            "SELECT r.id, r.sheet, r.table_name, r.file_name, r.layout, r.profile, r.categories, r.brief "
+            "FROM mem_reports r "
+            "WHERE NOT EXISTS (SELECT 1 FROM mem_embeddings e WHERE e.report_id = r.id AND e.model = ?)",
+            [self.embedder.name],
+        )[1]
+        if not rows:
+            return
+        all_rows: list[tuple] = []
+        for rid, sheet, table_name, file_name, layout_j, profile_j, cat_j, brief_j in rows:
+            report = Report(
+                id=rid, table=table_name, file_name=file_name,
+                layout=json.loads(layout_j), profile=Profile.from_dict(json.loads(profile_j)), rows=0,
+            )
+            categories = Categories.from_dict(json.loads(cat_j))
+            brief = Brief.from_dict(json.loads(brief_j))
+            _, descriptors = self._collect_index(report, sheet, categories, brief)
+            all_rows.extend(self._embed_descriptors(rid, descriptors))
+        if all_rows:
+            self.store.db.executemany("INSERT INTO mem_embeddings VALUES (?, ?, ?, ?, ?, ?)", all_rows)
+            self._vec_cache.clear()
 
     # -------------------------------------------------------------- recall --
 
@@ -358,11 +430,7 @@ class Memory:
             "(HEADER, DELIMITER ',')")
         return report.rows
 
-    def search(self, text: str, limit: int = 10) -> list[Hit]:
-        """Where in memory the words of `text` appear: reports, columns, values and brief facts, best first."""
-        asked = terms(text)
-        if not asked:
-            return []
+    def _lexical_search(self, asked: list[str], limit: int) -> list[Hit]:
         rows = self.store.query(
             """
             WITH q AS (SELECT unnest(?::VARCHAR[]) AS asked),
@@ -385,12 +453,77 @@ class Memory:
             FROM best b JOIN df USING (asked) JOIN mem_reports r ON r.id = b.report_id, n
             GROUP BY ALL ORDER BY score DESC, b.report_id, b.kind, b.ref LIMIT ?
             """, [asked, NEAR, int(limit)])[1]
-        return [Hit(r[0], r[1], r[2], r[3], r[4], r[5], round(float(r[6]), 4), list(r[7])) for r in rows]
+        return [
+            Hit(
+                r[0], r[1], r[2], r[3], r[4], r[5], round(float(r[6]), 4), list(r[7]),
+                mode="lexical", lexical_score=round(float(r[6]), 4),
+            )
+            for r in rows
+        ]
 
-    def best_report(self, text: str) -> tuple[str | None, list[tuple[str, float]]]:
+    def _dense_search(self, query_text: str, limit: int, words: list[str]) -> list[Hit]:
+        if self.embedder is None or not query_text.strip():
+            return []
+        self._ensure_embeddings()
+        model_name = self.embedder.name
+        cached = self._vec_cache.get(model_name)
+        if cached is None:
+            rows = self.store.query(
+                "SELECT e.report_id, r.file_name, r.sheet, e.kind, e.ref, e.text, e.vector "
+                "FROM mem_embeddings e JOIN mem_reports r ON r.id = e.report_id WHERE e.model = ?",
+                [model_name],
+            )[1]
+            cached = []
+            for rid, fname, sheet, kind, ref, text, vec_json in rows:
+                vec = json.loads(vec_json)
+                norm = math.sqrt(sum(x * x for x in vec))
+                if norm > 0.0:
+                    cached.append((rid, fname, sheet, kind, ref, text, [x / norm for x in vec]))
+            self._vec_cache[model_name] = cached
+        if not cached:
+            return []
+        q_raw = self.embedder.embed([query_text])[0]
+        q_norm = math.sqrt(sum(x * x for x in q_raw))
+        if q_norm == 0.0:
+            return []
+        q_vec = [x / q_norm for x in q_raw]
+        scored: list[Hit] = []
+        for rid, fname, sheet, kind, ref, text, vec in cached:
+            sim = sum(a * b for a, b in zip(q_vec, vec, strict=True))
+            if sim < MIN_DENSE_COSINE:
+                continue
+            weighted = round(sim * (1.0 + 0.08 * WEIGHTS.get(kind, 1.0)), 4)
+            scored.append(
+                Hit(
+                    rid, fname, sheet, kind, ref, text, weighted, list(words),
+                    mode="dense", dense_score=round(sim, 4),
+                )
+            )
+        scored.sort(key=lambda h: (-h.score, h.report_id, h.kind, h.ref, h.text))
+        return scored[: int(limit)]
+
+    def search(self, text: str, limit: int = 10, mode: str = "hybrid") -> list[Hit]:
+        """Where in memory `text` matches: lexical, dense embeddings, or hybrid Reciprocal Rank Fusion."""
+        if mode not in ("hybrid", "lexical", "dense"):
+            raise ValueError(f"Unknown search mode '{mode}'. Choose hybrid, lexical, or dense.")
+        asked = terms(text)
+        if not asked:
+            return []
+        if mode == "lexical":
+            return self._lexical_search(asked, limit)
+        if mode == "dense":
+            return self._dense_search(" ".join(asked), limit, asked)
+        pool = max(int(limit) * 5, 50)
+        lex = self._lexical_search(asked, pool)
+        den = self._dense_search(" ".join(asked), pool, asked) if self.embedder is not None else []
+        if not den:
+            return lex[:limit]
+        return rrf_fuse(lex, den, limit=int(limit))
+
+    def best_report(self, text: str, mode: str = "hybrid") -> tuple[str | None, list[tuple[str, float]]]:
         """The report a question is most likely about, and every candidate with its score."""
         scores: dict[str, float] = {}
-        for hit in self.search(text, limit=200):
+        for hit in self.search(text, limit=200, mode=mode):
             scores[hit.report_id] = scores.get(hit.report_id, 0.0) + hit.score
         ranked = sorted(scores.items(), key=lambda kv: -kv[1])
         if not ranked:
@@ -405,10 +538,12 @@ class Memory:
         table = self._row(report_id, "table_name")
         db = self.store.db
         db.execute("DELETE FROM mem_terms WHERE report_id = ?", [report_id])
+        db.execute("DELETE FROM mem_embeddings WHERE report_id = ?", [report_id])
         db.execute("DELETE FROM mem_reports WHERE id = ?", [report_id])
         db.execute(f"DROP TABLE IF EXISTS {quote(table)}")
         self._reports.pop(report_id, None)
         self._briefs.pop(report_id, None)
+        self._vec_cache.clear()
         self.history.pop(report_id, None)
         self._turns.pop(report_id, None)
 

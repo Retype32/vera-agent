@@ -187,9 +187,18 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
     def remembered() -> list[dict[str, Any]]:
         return mem().reports()
 
+    @app.get("/api/memory/info")
+    def memory_info() -> dict[str, Any]:
+        m = mem()
+        return {"embedder": m.embedder.name if m.embedder else "none", "reports": len(m.reports())}
+
     @app.get("/api/memory/search")
-    def search(q: str = Query(max_length=500), limit: int = Query(default=10, ge=1, le=100)) -> list[dict[str, Any]]:
-        return [h.to_dict() for h in mem().search(q, limit)]
+    def search(
+        q: str = Query(max_length=500),
+        limit: int = Query(default=10, ge=1, le=100),
+        mode: str = Query(default="hybrid", pattern="^(hybrid|lexical|dense)$"),
+    ) -> list[dict[str, Any]]:
+        return [h.to_dict() for h in mem().search(q, limit, mode=mode)]
 
     @app.post("/api/memory/ask")
     def ask_memory(body: MemoryQuestion) -> dict[str, Any]:

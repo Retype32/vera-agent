@@ -25,6 +25,8 @@ DEFAULT_NUM_CTX = 8192
 DEFAULT_NUM_PREDICT = 1024
 #: Keep the model loaded between turns in a short session, then release RAM.
 DEFAULT_KEEP_ALIVE = "10m"
+#: Default local embedding model when using Ollama embeddings.
+DEFAULT_EMBED_MODEL = "nomic-embed-text"
 
 
 class ModelError(RuntimeError):
@@ -137,3 +139,71 @@ class Ollama:
         reply = self._post("/api/chat", payload)
         self.last_stats = _extract_stats(reply)
         return reply.get("message", {}).get("content", "")
+
+
+class OllamaEmbedder:
+    """Local embedding client over Ollama (`/api/embed`, with `/api/embeddings` fallback)."""
+
+    def __init__(
+        self,
+        model: str | None = None,
+        host: str | None = None,
+        timeout: float = 60.0,
+        keep_alive: str | None = None,
+    ) -> None:
+        self.model = model or os.environ.get("VERA_EMBED_MODEL", DEFAULT_EMBED_MODEL)
+        self.host = _loopback(host or os.environ.get("VERA_OLLAMA_HOST", DEFAULT_HOST))
+        self.timeout = timeout
+        self.keep_alive = (
+            keep_alive if keep_alive is not None else os.environ.get("VERA_KEEP_ALIVE", DEFAULT_KEEP_ALIVE)
+        )
+
+    @property
+    def name(self) -> str:
+        return f"ollama:{self.model}"
+
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        request = urllib.request.Request(
+            self.host + path,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with _DIRECT.open(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def available(self) -> bool:
+        try:
+            with _DIRECT.open(self.host + "/api/tags", timeout=3) as response:
+                names = [m.get("name", "") for m in json.loads(response.read()).get("models", [])]
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+            return False
+        return any(n == self.model or n.split(":")[0] == self.model.split(":")[0] for n in names)
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        try:
+            reply = self._post("/api/embed", {"model": self.model, "input": texts, "keep_alive": self.keep_alive})
+            vectors = reply.get("embeddings")
+            if isinstance(vectors, list) and len(vectors) == len(texts):
+                return [[float(x) for x in vec] for vec in vectors]
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
+
+        # Fallback for older Ollama servers that expose `/api/embeddings` one prompt at a time.
+        out: list[list[float]] = []
+        try:
+            for item in texts:
+                reply = self._post("/api/embeddings", {"model": self.model, "prompt": item})
+                vec = reply.get("embedding")
+                if not isinstance(vec, list):
+                    raise ModelError("Ollama returned no embedding vector.")
+                out.append([float(x) for x in vec])
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
+        return out
+

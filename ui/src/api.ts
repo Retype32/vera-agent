@@ -1,4 +1,18 @@
-import type { Answer, Cell, Finding, ProfileEdits, Report, SolveResult } from "./types";
+import type {
+  Answer,
+  CaseFile,
+  Cell,
+  Finding,
+  MemoryBrief,
+  MemoryColumn,
+  MemoryHit,
+  MemoryInfo,
+  ProfileEdits,
+  RememberedReport,
+  RememberOutcome,
+  Report,
+  SolveResult,
+} from "./types";
 
 /** A refusal from the service, in the service's own words. */
 export class ApiError extends Error {}
@@ -35,6 +49,8 @@ export const api = {
     return call<Report>("/api/reports", { method: "POST", body: form });
   },
   ask: (id: string, question: string) => call<Answer>(`/api/reports/${id}/ask`, json({ question })),
+  investigate: (id: string, question: string, maxSteps = 4) =>
+    call<CaseFile>(`/api/reports/${id}/investigate`, json({ question, max_steps: maxSteps })),
   audit: (id: string) => call<Finding[]>(`/api/reports/${id}/audit`),
   rows: (id: string, rows: number[]) =>
     call<{ columns: string[]; rows: Cell[][] }>(`/api/reports/${id}/rows?rows=${rows.slice(0, 200).join(",")}`),
@@ -44,4 +60,18 @@ export const api = {
       `/api/reports/${id}/solve`,
       json({ column, target, tolerance: tolerance || null, max_items: maxItems }),
     ),
+  memoryInfo: () => call<MemoryInfo>("/api/memory/info"),
+  memoryList: () => call<RememberedReport[]>("/api/memory"),
+  memoryUpload: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return call<RememberOutcome[]>("/api/memory", { method: "POST", body: form });
+  },
+  memorySearch: (q: string, mode: "hybrid" | "lexical" | "dense" = "hybrid", limit = 12) =>
+    call<MemoryHit[]>(`/api/memory/search?q=${encodeURIComponent(q)}&mode=${mode}&limit=${limit}`),
+  memoryAsk: (question: string, report?: string) =>
+    call<Answer>("/api/memory/ask", json({ question, report: report || null })),
+  memoryBrief: (id: string) => call<MemoryBrief>(`/api/memory/${id}/brief`),
+  memoryColumns: (id: string) => call<MemoryColumn[]>(`/api/memory/${id}/columns`),
+  memoryForget: (id: string) => call<{ ok: boolean }>(`/api/memory/${id}`, { method: "DELETE" }),
 };

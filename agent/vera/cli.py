@@ -103,12 +103,12 @@ def _memory_command(args: argparse.Namespace) -> int:
                       f"{'  — ' + r['title'] if r['title'] else ''}")
             return 0
         if action == "search":
-            hits = memory.search(" ".join(args.words), args.limit)
+            hits = memory.search(" ".join(args.words), args.limit, mode=args.mode)
             if not hits:
                 print("No report in memory mentions that.")
             for h in hits:
                 where = f"{h.kind} {h.ref}".strip()
-                print(f"{h.score:7.2f}  {h.report_id}  {h.file_name}  [{where}] {h.text}")
+                print(f"{h.score:7.4f}  {h.report_id}  {h.file_name}  [{where} · {h.mode}] {h.text}")
             return 0
         if action == "ask":
             started = time.perf_counter()
@@ -172,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     found = actions.add_parser("search")
     found.add_argument("words", nargs="+")
     found.add_argument("--limit", type=int, default=10)
+    found.add_argument("--mode", choices=["hybrid", "lexical", "dense"], default="hybrid")
     asking = actions.add_parser("ask")
     asking.add_argument("question")
     asking.add_argument("--report", help="the report's id, file name or file:sheet; "
@@ -226,6 +227,10 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--limit", type=int, default=None, help="maximum questions to evaluate")
     pub.add_argument("--log", type=Path, default=None, help="write one JSONL record per question here")
     pub.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
+    ret = commands.add_parser("eval-retrieval", help="benchmark lexical vs dense vs hybrid RRF retrieval")
+    ret.add_argument("--embedder", choices=["hash", "ollama", "auto"], default="hash")
+    ret.add_argument("--seed", type=int, default=7)
+    ret.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
     args = parser.parse_args(argv)
 
     if args.command == "serve":
@@ -274,6 +279,17 @@ def main(argv: list[str] | None = None) -> int:
             text = run_public_eval(planner, wtq_dir=args.wtq_dir, split=args.split,
                                    arm=args.arm, limit=args.limit, log=args.log)
         except (ValueError, FileNotFoundError) as exc:
+            print(exc.args[0] if exc.args else exc, file=sys.stderr)
+            return 2
+        print(text)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+        return 0
+    if args.command == "eval-retrieval":
+        from vera.evals.retrieval import run_retrieval_eval
+        try:
+            text = run_retrieval_eval(embedder_mode=args.embedder, seed=args.seed)
+        except ValueError as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
         print(text)

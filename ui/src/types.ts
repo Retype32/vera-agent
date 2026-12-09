@@ -136,3 +136,102 @@ export interface ProfileEdits {
   row_label?: string;
   notes?: string;
 }
+
+export interface MemoryInfo {
+  embedder: string;
+  reports: number;
+}
+
+export interface RememberedReport {
+  id: string;
+  file_name: string;
+  sheet: string | null;
+  title: string | null;
+  category: string;
+  rows: number;
+  added_at: string;
+}
+
+export interface RememberOutcome {
+  id: string | null;
+  file_name: string;
+  sheet: string | null;
+  status: "new" | "known" | "skipped";
+  detail: string;
+  rows: number;
+  category: string;
+  seconds: number;
+}
+
+export interface MemoryHit {
+  report_id: string;
+  file_name: string;
+  sheet: string | null;
+  kind: "report" | "column" | "value" | "fact";
+  ref: string;
+  text: string;
+  score: number;
+  words: string[];
+  mode?: "hybrid" | "lexical" | "dense";
+  lexical_score?: number;
+  dense_score?: number;
+}
+
+export interface MemoryColumn {
+  name: string;
+  label: string;
+  type: ColumnType;
+  role: Role;
+  category: string | null;
+  total: string | null;
+  min: string | null;
+  max: string | null;
+  distinct: number;
+  values: string[] | null;
+  note: string;
+}
+
+export interface MemoryBriefFact {
+  kind: string;
+  title: string;
+  text: string;
+  sql: string;
+  params: Cell[];
+  columns: ResultColumn[];
+  rows: Cell[][];
+}
+
+export interface MemoryBrief {
+  report_id: string;
+  measure: string | null;
+  facts: MemoryBriefFact[];
+}
+
+export interface InvestigationStep {
+  step: number;
+  hypothesis: string;
+  question: string;
+  status: string;
+  summary: string;
+  columns: ResultColumn[];
+  rows: Cell[][];
+  plan: unknown;
+  trace: TraceStep[];
+  source_rows: number[];
+}
+
+export interface CaseFile {
+  question: string;
+  report_id: string;
+  file_name: string;
+  planner: string;
+  status: "completed" | "partial" | "cannot_answer";
+  conclusion: string;
+  steps: InvestigationStep[];
+  source_rows: number[];
+  findings: Finding[];
+  budget_used: number;
+  budget_max: number;
+  seconds: number;
+}
+
