@@ -150,16 +150,18 @@ def _memory_command(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vera", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("read", "ask", "chat", "audit", "brief"):
+    for name in ("read", "ask", "chat", "audit", "brief", "investigate"):
         sub = commands.add_parser(name)
         sub.add_argument("file", type=Path)
         sub.add_argument("--sheet")
-        if name == "ask":
+        if name in ("ask", "investigate"):
             sub.add_argument("question")
-        if name in ("ask", "chat"):
+        if name == "investigate":
+            sub.add_argument("--max-steps", type=int, default=4, help="maximum verified steps (1 to 6)")
+        if name in ("ask", "chat", "investigate"):
             sub.add_argument("--planner", choices=["auto", "llm", "baseline"], default=None)
             sub.add_argument("--work", action="store_true", help="show the plan and the SQL")
-        if name in ("read", "ask", "audit", "brief"):
+        if name in ("read", "ask", "audit", "brief", "investigate"):
             sub.add_argument("--json", action="store_true")
     remember = commands.add_parser("remember", help="keep reports in memory")
     remember.add_argument("files", type=Path, nargs="+")
@@ -193,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     forgetting = actions.add_parser("forget")
     forgetting.add_argument("report")
     serve = commands.add_parser("serve")
+    serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8756)
     serve.add_argument("--planner", choices=["auto", "llm", "baseline"], default=None)
     synth = commands.add_parser("synth")
@@ -237,8 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from vera.server import create_app
-        print(f"Vera is at http://127.0.0.1:{args.port} (this machine only). Ctrl+C stops it.")
-        uvicorn.run(create_app(Session(choose_planner(args.planner))), host="127.0.0.1", port=args.port,
+        print(f"Vera is at http://{args.host}:{args.port}. Ctrl+C stops it.")
+        uvicorn.run(create_app(Session(choose_planner(args.planner))), host=args.host, port=args.port,
                     log_level="warning")
         return 0
     if args.command == "synth":
@@ -312,6 +315,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "brief":
         brief = insights.build(session.store, report)
         print(json.dumps(brief.to_dict(), indent=2) if args.json else brief.text())
+    elif args.command == "investigate":
+        from vera.investigate import investigate
+        case = investigate(
+            session.store, report, args.question, session.planner,
+            max_steps=args.max_steps, wording_chat=getattr(session.planner, "chat", None),
+        )
+        print(json.dumps(case.to_dict(), indent=2) if args.json else case.render_text(show_work=args.work))
+        return 0 if case.status in ("completed", "partial") else 1
     elif args.command == "audit":
         findings = audits.run(session.store, report)
         if args.json:

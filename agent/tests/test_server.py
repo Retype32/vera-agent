@@ -64,3 +64,15 @@ def test_what_is_refused(client, report_id):
     assert client.get("/api/reports/nope").status_code == 404
     assert client.get(f"/api/reports/{report_id}/rows", params={"rows": "1;drop"}).status_code == 422
     assert client.post(f"/api/reports/{report_id}/solve", json={"column": "store", "target": "1"}).status_code == 422
+
+
+def test_investigate_endpoint(client, report_id):
+    res = client.post(
+        f"/api/reports/{report_id}/investigate",
+        json={"question": "Investigate what drives net", "max_steps": 3},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "completed"
+    assert body["budget_max"] == 3 and 2 <= body["budget_used"] <= 3
+    assert body["steps"][0]["trace"][0]["sql"].startswith("WITH")

@@ -37,6 +37,7 @@ from vera import audit as audits
 from vera import core
 from vera import profile as profiles
 from vera.core import CoreError
+from vera.investigate import investigate as run_investigation
 from vera.memory import Memory
 from vera.paths import REPO
 from vera.session import Session
@@ -48,6 +49,11 @@ ALLOWED = {".xlsx", ".xlsm", ".xls", ".xlsb", ".ods", ".csv", ".tsv", ".txt"}
 
 class Question(BaseModel):
     question: str = Field(max_length=2000)
+
+
+class InvestigateRequest(BaseModel):
+    question: str = Field(max_length=2000)
+    max_steps: int = Field(default=4, ge=1, le=6)
 
 
 class Edits(BaseModel):
@@ -134,6 +140,15 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
     def ask(report_id: str, body: Question) -> dict[str, Any]:
         report_or_404(report_id)
         return session.ask(report_id, body.question).to_dict()
+
+    @app.post("/api/reports/{report_id}/investigate")
+    def investigate_report(report_id: str, body: InvestigateRequest) -> dict[str, Any]:
+        rep = report_or_404(report_id)
+        case = run_investigation(
+            session.store, rep, body.question, session.planner,
+            max_steps=body.max_steps, wording_chat=getattr(session.planner, "chat", None),
+        )
+        return case.to_dict()
 
     @app.get("/api/reports/{report_id}/audit")
     def audit(report_id: str) -> list[dict[str, Any]]:

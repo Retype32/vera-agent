@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { Ask } from "./components/Ask";
 import { Audit } from "./components/Audit";
+import { Investigate } from "./components/Investigate";
 import { Memory } from "./components/Memory";
 import { Reading } from "./components/Reading";
 import { plural } from "./format";
-import type { Answer, Report } from "./types";
+import type { Answer, CaseFile, Report } from "./types";
 
 type Mode = "workspace" | "library";
-type Tab = "reading" | "ask" | "audit";
+type Tab = "reading" | "ask" | "investigate" | "audit";
 
 export function App() {
   const [mode, setMode] = useState<Mode>("workspace");
@@ -19,8 +20,9 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  // Conversations live here so that switching tabs does not lose them.
+  // Conversations and investigations live here so that switching tabs does not lose them.
   const [conversations, setConversations] = useState<Record<string, Answer[]>>({});
+  const [caseFiles, setCaseFiles] = useState<Record<string, CaseFile | null>>({});
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -144,6 +146,7 @@ export function App() {
                   [
                     ["reading", "What I read"],
                     ["ask", "Ask"],
+                    ["investigate", "Investigate"],
                     ["audit", "Worth a look"],
                   ] as const
                 ).map(([key, label]) => (
@@ -159,6 +162,14 @@ export function App() {
                   report={report}
                   answers={conversations[report.id] ?? []}
                   onAnswer={(a) => setConversations((c) => ({ ...c, [report.id]: [...(c[report.id] ?? []), a] }))}
+                />
+              )}
+              {tab === "investigate" && (
+                <Investigate
+                  key={report.id}
+                  report={report}
+                  caseFile={caseFiles[report.id] ?? null}
+                  onCaseFile={(cf) => setCaseFiles((c) => ({ ...c, [report.id]: cf }))}
                 />
               )}
               {tab === "audit" && <Audit key={report.id} report={report} />}
