@@ -1,0 +1,12 @@
+.git
+work
+core/target
+agent/.venv
+agent/.pytest_cache
+agent/.ruff_cache
+agent/*.egg-info
+ui/node_modules
+ui/dist
+__pycache__
+*.duckdb
+docs/assets

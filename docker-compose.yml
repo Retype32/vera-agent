@@ -1,0 +1,13 @@
+services:
+  vera:
+    build: .
+    ports:
+      - "127.0.0.1:8756:8756"
+    volumes:
+      - ./work:/app/work
+    environment:
+      VERA_PLANNER: ${VERA_PLANNER:-auto}
+      VERA_MODEL: ${VERA_MODEL:-qwen3.5:4b}
+      VERA_EMBEDDER: ${VERA_EMBEDDER:-hash}
+    # To connect to an Ollama daemon running on the Linux host while keeping traffic loopback-only:
+    # network_mode: host
