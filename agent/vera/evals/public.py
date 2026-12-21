@@ -17,13 +17,13 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from vera.agent import MAX_REPAIRS, Agent, Answer
-from vera.evals import DETAIL_GRADES, SYNTH_TODAY, TOLERANCE, _iter_llm_planners, _pct, _sum_stat, arms
+from vera.evals import DETAIL_GRADES, SYNTH_TODAY, _iter_llm_planners, _pct, _sum_stat, arms
+from vera.evals.grading import GRADER_VERSION, grade_cells
 from vera.planner.base import Planner
 from vera.report import ingest
 from vera.store import Store
@@ -153,80 +153,9 @@ def load_wtq(
     return tables
 
 
-def _numbers(row: list[Any]) -> list[Decimal]:
-    found = []
-    for value in row:
-        if isinstance(value, bool) or value is None:
-            continue
-        try:
-            found.append(Decimal(str(value).replace(",", "")))
-        except InvalidOperation:
-            continue
-    return found
-
-
-def _has_number(row: list[Any], gold: Any) -> bool:
-    target = Decimal(str(gold))
-    return any(abs(n - target) <= TOLERANCE for n in _numbers(row))
-
-
-def _has_text(row: list[Any], gold: str) -> bool:
-    want = str(gold).strip().lower()
-    return any(v is not None and str(v).strip().lower() == want for v in row)
-
-
-def _match_wtq_target(rows: list[list[Any]], target: str) -> bool:
-    try:
-        num = Decimal(target.replace(",", ""))
-    except InvalidOperation:
-        num = None
-    for row in rows:
-        if _has_text(row, target):
-            return True
-        if num is not None and _has_number(row, num):
-            return True
-    return False
-
-
 def grade_public(question: PublicQuestion, answer: Answer) -> str:
-    """Return 'right', 'wrong', or 'declined' for a public/held-out evaluation question."""
-    if answer.status != "answered":
-        return "right" if question.kind == "none" else "declined"
-    rows = answer.rows
-    gold = question.gold
-    if question.kind == "none":
-        return "wrong"
-    if question.kind == "scalar":
-        targets = gold if isinstance(gold, list | tuple) else [gold]
-        return (
-            "right"
-            if len(rows) == 1 and len(_numbers(rows[0])) >= len(targets)
-            and all(_has_number(rows[0], g) for g in targets)
-            else "wrong"
-        )
-    if question.kind in ("key", "text"):
-        return "right" if rows and _has_text(rows[0], str(gold)) else "wrong"
-    if question.kind == "table":
-        if not isinstance(gold, dict) or len(rows) != len(gold):
-            return "wrong"
-        for key, value in gold.items():
-            if not any(_has_text(row, str(key)) and _has_number(row, value) for row in rows):
-                return "wrong"
-        return "right"
-    if question.kind == "ranking":
-        if not isinstance(gold, list) or len(rows) != len(gold):
-            return "wrong"
-        fine = all(
-            _has_text(row, str(pair[0])) and _has_number(row, pair[1])
-            for row, pair in zip(rows, gold, strict=True)
-        )
-        return "right" if fine else "wrong"
-    if question.kind == "wtq":
-        targets = gold if isinstance(gold, list) else [gold]
-        if not rows:
-            return "wrong"
-        return "right" if all(_match_wtq_target(rows, str(t)) for t in targets) else "wrong"
-    raise ValueError(f"Unsupported question kind: {question.kind}")
+    """Grade the complete answer, rather than matching any cell in an output."""
+    return grade_cells(question.kind, question.gold, answer)
 
 
 def grade_detail(question: PublicQuestion, answer: Answer) -> str:
@@ -257,7 +186,20 @@ def run_public_eval(
     if arm in ("direct-sql", "direct-answer") and chat is None:
         raise ValueError(f"Evaluation arm '{arm}' requires a language model planner (--planner llm or auto).")
 
+    if limit is not None and limit <= 0:
+        raise ValueError("Question limit must be positive.")
     tables = load_wtq(wtq_dir, split=split, limit=limit) if wtq_dir else load_bundled()
+    if limit is not None and wtq_dir is None:
+        # Trim the scheduled corpus, not the denominator after seeing reading/answering outcomes.
+        remaining = limit
+        limited = []
+        for table in tables:
+            if remaining <= 0:
+                break
+            table.questions = table.questions[:remaining]
+            remaining -= len(table.questions)
+            limited.append(table)
+        tables = limited
     source_label = f"WikiTableQuestions (`{split}`)" if wtq_dir else "bundled public held-out suite (10 domains)"
 
     pinned: list[tuple[Any, dt.date | None]] = []
@@ -296,6 +238,20 @@ def run_public_eval(
                         report = ingest(store, csv_path, use_library=False)
                     except Exception as exc:  # noqa: BLE001 - misread table recorded
                         read_fail.append(f"{tbl.file_name}: {exc}")
+                        for q in tbl.questions:
+                            asked += 1
+                            by_tier[q.tier]["declined"] += 1
+                            by_table[tbl.id]["declined"] += 1
+                            detailed["read_error"] += 1
+                            if log_handle is not None:
+                                record = {
+                                    "table": tbl.id, "file": tbl.file_name, "id": q.id, "tier": q.tier,
+                                    "kind": q.kind, "question": q.text, "planner": planner.name,
+                                    "arm": arm, "grader": GRADER_VERSION, "held_out": True,
+                                    "status": "read_error", "grade": "declined", "detail": "read_error",
+                                    "attempts": 0, "repaired": False, "seconds": None,
+                                }
+                                log_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                         continue
                     report.profile.row_label = tbl.row_label
                     ok = True
@@ -354,6 +310,7 @@ def run_public_eval(
                                 "question": q.text,
                                 "planner": planner.name,
                                 "arm": arm,
+                                "grader": GRADER_VERSION,
                                 "held_out": True,
                                 "status": answer.status,
                                 "grade": grade,
@@ -393,6 +350,8 @@ def run_public_eval(
     lines += [
         "",
         "## Answering",
+        "",
+        f"Scorer: `{GRADER_VERSION}`. Read errors count as failed questions, not correct declines.",
         "",
         "| tier | asked | right | wrong | declined |",
         "|---|---:|---:|---:|---:|",

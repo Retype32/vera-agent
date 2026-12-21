@@ -1,15 +1,15 @@
 """Putting a result into words, and checking words against results.
 
-The default wording is built by code from the result, so it cannot be wrong about a
-figure. When a language model words an answer instead, `check_figures` holds it to the
-same standard: every number in its text must be a number in the result.
+Quantitative query answers are rendered directly from checked result cells and expose
+structured evidence. Conversational prose still uses a weaker number-membership
+check; that check does not prove that a number is attached to the correct entity.
 """
 
 from __future__ import annotations
 
 import inspect
 import re
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -197,37 +197,38 @@ def _call_chat(chat: Any, messages: list[dict[str, str]], *, temperature: float 
     return str(chat.chat(messages))
 
 
-_WORDING_SYSTEM = (
-    "You are Vera, a warm, knowledgeable local analyst helping a colleague review a business report. "
-    "Answer the user's question in 1 to 2 natural, human-sounding sentences using ONLY the exact figures "
-    "in the verified result and notes below. Never invent, estimate, or alter any number."
-)
+@dataclass(frozen=True)
+class CellClaim:
+    """One displayed numeric result cell, bound to its checked query step and row.
 
-
-def word_with_model(chat: Any, question: str, result: StepResult, profile: Profile | None = None,
-                    notes: list[str] | None = None) -> str | None:
-    """Ask a local model to phrase a verified summary result naturally; fall back if any number drifts.
-
-    Only runs on summary results (`shape == 'summary'`) so raw report rows are never sent to a model.
+    `result_row` is a zero-based result index, not a row number in the input file.
+    Context is copied from the same result row, so an entity, period or metric
+    cannot be swapped by generated prose. The trace holds SQL and bound parameters.
     """
-    if result.shape != "summary" or not result.rows or len(result.rows) > SHOWN:
-        return None
-    table = render(result, profile)
-    extra = ("\nNotes:\n" + "\n".join(f"- {n}" for n in notes)) if notes else ""
-    messages = [
-        {"role": "system", "content": _WORDING_SYSTEM},
-        {"role": "user", "content": f"Question: {question}\n\nVerified result:\n{table}{extra}"},
-    ]
-    try:
-        text = _call_chat(chat, messages, temperature=0.35).strip()
-    except Exception:  # noqa: BLE001 - never drop a verified answer if wording fails
-        return None
-    if not text:
-        return None
-    allowed = question + " " + " ".join(notes or [])
-    if check_figures(text, [result], allowed=allowed):
-        return None
-    return text
+
+    step_id: str
+    result_row: int
+    column: str
+    value: Any
+    context: dict[str, Any]
+
+
+def summary_claims(result: StepResult, profile: Profile | None = None) -> list[CellClaim]:
+    """Build evidence only from visible summary cells; do not ask a model to restate them."""
+    if result.shape != "summary":
+        return []
+    indices = [i for i, col in enumerate(result.columns) if col["name"] != "_row"][:MAX_COLUMNS]
+    claims = []
+    for row_index, row in enumerate(result.rows[:SHOWN]):
+        for i in indices:
+            col = result.columns[i]
+            if _kind(col, profile) not in ("int", "decimal") or row[i] is None or isinstance(row[i], bool):
+                continue
+            claims.append(CellClaim(
+                step_id=result.id, result_row=row_index, column=col["name"], value=row[i],
+                context={result.columns[j]["name"]: row[j] for j in indices if j != i},
+            ))
+    return claims
 
 
 _BRIEF_SYSTEM = (

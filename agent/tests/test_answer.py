@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from vera.answer import check_figures, render, show, word_with_model
+from vera.answer import check_figures, render, show, summary_claims
 from vera.engine import StepResult
 
 
@@ -33,23 +33,15 @@ def test_every_figure_in_worded_text_must_come_from_the_result():
     assert check_figures("North took 1,430.50.", results) == ["1430.50"]
 
 
-def test_word_with_model_never_touches_raw_rows_and_checks_every_number():
-    class FakeChat:
-        def __init__(self, reply: str) -> None:
-            self.reply = reply
-            self.called = False
-
-        def chat(self, messages, schema=None):
-            self.called = True
-            return self.reply
-
-    raw_rows = result([("_row", "int"), ("store", "text"), ("sales", "decimal")], [[2, "North", "100.00"]], "rows")
-    chat = FakeChat("Row 2 is North with 100.00.")
-    assert word_with_model(chat, "show North", raw_rows) is None
-    assert not chat.called
-
-    summary = result([("total_sales", "decimal")], [["910.75"]], "summary")
-    assert word_with_model(FakeChat("Total sales come to 910.75."), "total sales?", summary) == (
-        "Total sales come to 910.75."
-    )
-    assert word_with_model(FakeChat("Total sales come to 911.00."), "total sales?", summary) is None
+def test_summary_claims_bind_values_to_their_actual_row_and_metric():
+    summary = result([("store", "text"), ("period", "date"), ("sales", "decimal"), ("refunds", "decimal")],
+                     [["North", "2026-03-01", "50000", "100"], ["South", "2026-04-01", "80000", "200"]])
+    claims = summary_claims(summary)
+    north_sales = claims[0]
+    assert north_sales.step_id == "a" and north_sales.result_row == 0
+    assert north_sales.column == "sales" and north_sales.value == "50000"
+    assert north_sales.context == {"store": "North", "period": "2026-03-01", "refunds": "100"}
+    assert claims[2].context["store"] == "South" and claims[2].value == "80000"
+    assert claims[3].column == "refunds" and claims[3].value == "200"
+    summary.shape = "rows"
+    assert summary_claims(summary) == []

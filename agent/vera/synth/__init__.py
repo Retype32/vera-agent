@@ -45,7 +45,7 @@ class Question:
     text: str
     #: "direct" (the report's own words), "paraphrase", or "unanswerable".
     tier: str
-    #: "scalar", "key" (one group's name), "table" ({key: value}), "ranking" ([(key, value)]), "none".
+    #: "scalar", "extreme" (named metric and value), "key", "table", "ranking", or "none".
     kind: str
     gold: Any = None
 
@@ -257,8 +257,8 @@ def _questions(t: Truth, rng: random.Random, *, measure: str, second: str, dim: 
                  Decimal(sum(1 for r in rows if Decimal(str(r[second])) > cut))),
         Question(f"What is the total {low(measure)} for {one}?", "direct", "scalar", by_group[one]),
         Question(f"How many different {low(dim)}s are there?", "direct", "scalar", Decimal(len(by_dim))),
-        Question(f"What is the largest {low(measure)}?", "direct", "scalar",
-                 max(Decimal(str(r[measure])) for r in rows)),
+        Question(f"What is the largest {low(measure)}?", "direct", "extreme",
+                 {"column": measure, "value": max(Decimal(str(r[measure])) for r in rows)}),
         Question(f"Total {low(measure)} per month", "direct", "table", dict(month)),
         Question(f"What is the total {low(measure)} not {one}?", "direct", "scalar", total - by_group[one]),
         Question(f"Total {low(measure)} by {low(g)} and {low(dim)}", "direct", "table", dict(by_group_dim)),

@@ -158,15 +158,19 @@ cannot emit a plan about a column that is not there.
   `wrong > 0` (mostly relative dates such as "last month" and group-max paraphrases),
   `--planner auto` runs `BaselinePlanner` first (0% wrong, ~10 ms) and falls back to
   `qwen3.5:4b` only when the rules decline.
-* **Conversational chat and model-worded summaries, gated by `check_figures`.** To hold
-  normal conversations (greetings, help, follow-ups), `LLMPlanner` supports a `"chat"`
-  action whose text is checked by `answer.check_figures` against an empty result set (so
-  it can never invent report figures), and `FallbackPlanner` routes follow-up turns
-  referring to earlier exchanges to the model with history. In interactive sessions
-  (`vera serve`, `vera chat`, `vera ask`), verified summary results (`shape == "summary"`,
-  never raw report rows) are phrased conversationally by the local model behind
-  `answer.check_figures`, falling back immediately to code wording if any number drifts.
-  `vera eval` keeps `wording_chat = None` so evaluation stays fast and measures planning.
+* **Deterministic quantitative summaries with cell evidence.** A generated sentence
+  can reuse a correct number while attaching it to the wrong entity, metric or period.
+  The query-answer path therefore renders computed cells directly, with `Answer.claims`
+  retaining the checked step ID, zero-based result-row index, metric, raw value and
+  companion values from the same row. The UI presents these under “How I got this”.
+  This deliberately trades free-form numeric wording for traceability and avoids a second
+  model call. The planner still may select the wrong query; narrative follow-ups and
+  investigations retain weaker numeric membership checks and must not be described as fully grounded.
+* **Strict, versioned evaluation (`strict-v2`).** Evaluate complete answer shapes,
+  exact named metrics for extreme values, one-to-one table/WTQ answers, and deliberate
+  abstentions. Read failures remain in the denominator; comparative logs identify
+  scorer version and question-set fingerprint. The historical metrics are preserved
+  rather than silently mixed with the new scoring method. See [methodology](evaluation-methodology.md).
 * **Local conversation logging (`work/logs/conversations.jsonl`).** Every interactive turn
   through `Session.ask` or `Memory.ask` appends one gitignored JSONL record containing the
   report's schema metadata (never raw table rows), question, reply, checked plan,
@@ -181,8 +185,7 @@ cannot emit a plan about a column that is not there.
   conversational analyst voice (`temperature = 0.4`, Markdown rendered safely in the UI).
   Audit findings are grouped by rule so repeated rationales appear once, and `check_figures`
   validates against both the current verified dossier and prior verified turns in the
-  thread — accepting accurate human shorthands (`€289k`, `60%`) while still blocking every
-  invented figure, with one automatic retry before falling back to structured code wording.
+  thread — accepting accurate human shorthands (`€289k`, `60%`) while rejecting figures that do not match the permitted numeric set, with one automatic retry before falling back to structured code wording.
 * **Calendar-anchored schema cards and schema-agnostic few-shot prompts.** `LLMPlanner`
   appends exact ISO calendar bounds (`_calendar_context`) for relative date resolution
   (`this month`, `last month`, `last year`) and pairs strict per-report JSON Schema

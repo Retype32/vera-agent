@@ -75,10 +75,10 @@ def test_repair_attempts_raw_and_tokens_logged(work_dir, tmp_path):
                     "action": "plan",
                     "plan": {"steps": [{"id": "ok", "measures": [{"fn": "sum", "col": "sales", "as": "total"}]}]},
                 })
-            self.last_stats = {"model": self.model, "prompt_tokens": 50, "output_tokens": 10, "seconds": 0.1}
-            return "Total sales are 910.75."
+            raise AssertionError("A checked quantitative result must not trigger a third model wording call")
 
-    session = Session(LLMPlanner(FakeLLM(), name="llm:qwen-fake"))
+    model = FakeLLM()
+    session = Session(LLMPlanner(model, name="llm:qwen-fake"))
     report = session.load(write_csv(tmp_path, SHOP))
     answer = session.ask(report.id, "How much in sales?")
     assert answer.status == "answered"
@@ -93,7 +93,8 @@ def test_repair_attempts_raw_and_tokens_logged(work_dir, tmp_path):
     assert entry["attempts"][1]["errors"] == []
     assert entry["prompt_tokens"] == 300
     assert entry["output_tokens"] == 65
-    assert entry["text"] == "Total sales are 910.75."
+    assert entry["text"] == answer.text == "total: 910.75."
+    assert model.calls == 2
 
 
 def test_memory_ask_logs_with_memory_source(work_dir, tmp_path):

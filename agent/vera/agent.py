@@ -3,9 +3,9 @@
     question → planner proposes a plan → core checks it → (errors go back to the planner)
              → store runs it → answer worded from the result
 
-The planner is the only part that guesses. Nothing it proposes runs unchecked, no
-figure in an answer comes from anywhere but a query result, and when the question
-cannot be answered from the report the agent says so.
+Nothing the planner proposes runs unchecked. Query answers are rendered from checked
+result cells; planning can still misunderstand a question. Optional conversational
+prose uses weaker figure checks and is not equivalent to verified query results.
 
 A manager's question ("how are we doing?", "what needs attention?") is not a request
 for one figure; it is answered from the brief (`vera.insights`), a fixed set of queries
@@ -71,6 +71,8 @@ class Answer:
     trace: list[dict[str, Any]] = field(default_factory=list)
     attempts: list[Attempt] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: Visible numeric summary cells bound to the corresponding checked result row and SQL step.
+    claims: list[wording.CellClaim] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,7 +112,7 @@ class Agent:
             store, report, measure, groups or None))
         #: Answer managerial questions from the brief. Off, every question goes to the planner.
         self.managerial = managerial
-        #: Optional local model used to phrase verified summary answers conversationally (gated by check_figures).
+        #: Optional local model used for briefing and conversational follow-ups (gated by check_figures).
         self.wording_chat = wording_chat
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
@@ -218,12 +220,13 @@ class Agent:
             notes.append(context)
         if result.truncated:
             notes.append(f"Only the first {len(result.rows)} rows are shown.")
-        spoken = (wording.word_with_model(self.wording_chat, question, result, report.profile, notes)
-                  if self.wording_chat is not None else None)
+        # Do not let generated prose mix a verified number with the wrong entity, date or metric.
+        # Render the result directly and expose row-bound evidence for the displayed summary cells.
         return Answer(
-            "answered", spoken or wording.render(result, report.profile), question, self.planner.name,
+            "answered", wording.render(result, report.profile), question, self.planner.name,
             columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
             plan=run.plan, attempts=attempts, notes=notes,
+            claims=wording.summary_claims(result, report.profile),
             trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
                     "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
                     "truncated": s.truncated} for s in run.steps],

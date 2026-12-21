@@ -93,6 +93,14 @@ export interface Attempt {
   errors: { code: string; at: string; message: string }[];
 }
 
+export interface CellClaim {
+  step_id: string;
+  result_row: number;
+  column: string;
+  value: Cell;
+  context: Record<string, Cell>;
+}
+
 export interface Answer {
   status: "answered" | "chat" | "cannot_answer" | "clarify" | "error";
   text: string;
@@ -106,6 +114,7 @@ export interface Answer {
   trace: TraceStep[];
   attempts: Attempt[];
   notes: string[];
+  claims?: CellClaim[];
 }
 
 export interface Finding {

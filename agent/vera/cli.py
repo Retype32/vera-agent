@@ -259,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
             seeds = parse_seeds(args.seeds) if args.seeds else [args.seed]
             families = parse_families(args.families) if args.families else None
             planner = choose_planner(args.planner, model=args.model)
+            if args.planner == "auto" and planner.name == "baseline":
+                raise ValueError("Cannot benchmark auto: no local Ollama backend. Use --planner baseline explicitly.")
             text = run_eval(planner, per_family=args.per_family, seeds=seeds, families=families,
                             log=args.log, arm=args.arm)
         except ValueError as exc:
@@ -279,6 +281,8 @@ def main(argv: list[str] | None = None) -> int:
         from vera.evals.public import run_public_eval
         try:
             planner = choose_planner(args.planner, model=args.model)
+            if args.planner == "auto" and planner.name == "baseline":
+                raise ValueError("Cannot benchmark auto: no local Ollama backend. Use --planner baseline explicitly.")
             text = run_public_eval(planner, wtq_dir=args.wtq_dir, split=args.split,
                                    arm=args.arm, limit=args.limit, log=args.log)
         except (ValueError, FileNotFoundError) as exc:

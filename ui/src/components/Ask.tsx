@@ -80,12 +80,12 @@ function AnswerCard({ report, answer }: { report: Report; answer: Answer }) {
             {answer.plan ? (
               <>
                 The question was turned into the plan below by <strong>{answer.planner}</strong>. The plan was checked
-                against this report's columns, compiled to SQL, and run. Every figure above comes from that query.
+                against this report's columns, compiled to SQL, and run. Query results are rendered directly from the computed cells.
               </>
             ) : (
               <>
-                Answered from the report's verified brief and audit rules (<strong>{answer.planner}</strong>). Every
-                figure above comes from the queries below.
+                Answered using the report's brief and audit rules (<strong>{answer.planner}</strong>). Narrative prose is
+                screened for unexpected numbers, but check its factual associations against the evidence.
               </>
             )}
           </p>
@@ -93,6 +93,19 @@ function AnswerCard({ report, answer }: { report: Report; answer: Answer }) {
             <>
               <h4>Plan</h4>
               <pre>{JSON.stringify(answer.plan, null, 2)}</pre>
+            </>
+          )}
+          {!!answer.claims?.length && (
+            <>
+              <h4>Numeric cell evidence</h4>
+              <p className="muted">Each claim is bound to the actual query result row, metric and companion values.</p>
+              <DataTable
+                columns={[{ name: "Step" }, { name: "Result row" }, { name: "Metric" }, { name: "Value" },
+                  { name: "Row context" }]}
+                rows={answer.claims.map((claim) => [claim.step_id, claim.result_row + 1, claim.column,
+                  claim.value, Object.entries(claim.context).map(([k, v]) => `${k}: ${v ?? "—"}`).join("; ")])}
+                limit={50}
+              />
             </>
           )}
           {answer.trace.map((step) => (

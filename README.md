@@ -1,7 +1,9 @@
 # Vera
 
 **Local-first, schema-verified tabular AI agent for arbitrary spreadsheets and reports.**  
-Every figure in an answer is computed deterministically from verified plans and parameterised DuckDB SQL — **zero model-generated SQL in production, zero hallucinated numbers, and full row-level traceability.**
+Vera translates natural-language questions into checked query plans and parameterised DuckDB SQL. **Quantitative query answers are rendered directly from the computed result cells**, with row-bound evidence and SQL traces. Model-generated SQL is not used in the production query path.
+
+**Latest reproduced evaluation:** 556/600 correct outcomes (92.7%) on synthetic questions and 80/100 (80.0%) on the bundled held-out suite using the stricter `strict-v2` scorer. No wrong answers were observed in either baseline run; 64 answerable questions were declined. [Evaluation methodology and limitations](docs/evaluation-methodology.md).
 
 [![CI checks](https://github.com/Retype32/vera-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Retype32/vera-agent/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -20,7 +22,7 @@ Every figure in an answer is computed deterministically from verified plans and 
 | Stage | What Vera shows |
 |---|---|
 | **1. Reading & Self-Checks** | Deterministic layout recovery (Excel/CSV, grouped headers, subtotals, European decimals), inferred column roles, arithmetic relations (`diff = counted − declared`), and automated total verification ([screenshot](docs/assets/01-reading.png)). |
-| **2. Ask with Verified SQL** | Question → typed JSON query plan → schema-checked & compiled to parameterised `WITH … SELECT` by Rust (`vera-core`) → DuckDB execution → figure-checked summary & exact file-row citations ([screenshot](docs/assets/02-ask-sql.png)). |
+| **2. Ask with Verified SQL** | Question → typed JSON query plan → schema-checked & compiled to parameterised `WITH … SELECT` by Rust (`vera-core`) → DuckDB execution → deterministic summary, numeric cell evidence & file-row references when available ([screenshot](docs/assets/02-ask-sql.png)). |
 | **3. Bounded Investigation** | 1–6 step iterative investigation producing an auditable **Case File** linking every hypothesis, checked plan, SQL trace, and verified conclusion back to source rows ([screenshot](docs/assets/03-investigate.png)). |
 | **4. Library & Hybrid RAG** | Multi-sheet DuckDB workbook ingestion (auto-skipping empty/note tabs), TF-IDF + Jaro-Winkler lexical search fused with vector cosine embeddings via Reciprocal Rank Fusion (`RRF`), and auto-routed cross-library queries ([screenshot](docs/assets/04-memory-rag.png)). |
 | **5. Automated SQL Audits** | Built-in DuckDB audit suite surfacing relation breaks, duplicate entries, statistical outliers, and broken pairings with row evidence and subset-sum matching ([screenshot](docs/assets/05-audit.png)). |
@@ -40,7 +42,7 @@ Every figure in an answer is computed deterministically from verified plans and 
 
 ## System Architecture
 
-Vera enforces a strict **trust boundary between natural-language understanding and numeric computation**: a language model sees column metadata, inferred roles, and listed dimension values — never raw report rows — and can never execute free-form SQL or emit unchecked numbers in production.
+Vera enforces a strict **trust boundary between natural-language understanding and numeric computation**: the query planner sees column metadata, inferred roles, and sampled values rather than full report rows. It proposes JSON plans, not executable SQL. Checked results are rendered by code; optional conversational prose and investigations still use a weaker numeric-membership check.
 
 ```
 report file (.xlsx/.xls/.csv)
@@ -65,8 +67,8 @@ question ─┬─► Single turn: 4. PLAN       Rule-based BaselinePlanner (0% 
                     6. RUN (DuckDB)      In-process parameterised query execution (decimals stay text)
                            │
                            ▼
-                    7. WORD & GATE       Figure-checked prose (check_figures blocks invented numbers)
-                       (Python + React)  with plan JSON, compiled SQL, and file row numbers on show
+                    7. RENDER & TRACE    Deterministic quantitative answer with bound numeric cell evidence
+                       (Python + React)  plan JSON, compiled SQL, and source rows when available
 ```
 
 ### Four Languages, Clear Boundaries
@@ -82,32 +84,32 @@ question ─┬─► Single turn: 4. PLAN       Rule-based BaselinePlanner (0% 
 
 ## Empirical Benchmarks
 
-Every benchmark below comes directly from checked-in evaluation logs and deterministic test suites in [`docs/`](docs/):
+The baseline was reproduced under `strict-v2` on 21 December 2026. Historical LLM and retrieval results remain useful context, but LLM results were measured with the legacy scorer and must be rerun before a controlled comparison with the current baseline. See [evaluation methodology](docs/evaluation-methodology.md).
 
 ### 1. Synthetic Benchmark — 120 Reports / 600 Questions (`seed = 7`, `expenses` held out)
 
 `vera eval` generates 120 synthetic reports (6 distinct business families × 4 datasets × 5 layouts including grouped headers, preambles, multi-section sheets, and European decimals) and 600 questions spanning direct, reworded, and unanswerable tiers.
 
-* **Deterministic Layout Reading:** **120 / 120 (100.0%)** files read accurately in every cell with 100.0% own-check pass rate across all 5 layouts ([`docs/eval-baseline.md`](docs/eval-baseline.md)).
-* **Answering Results** (`baseline` verified on VM; local 1.7B–4B Ollama models measured on Windows 11, RTX 4060 Laptop GPU 8 GB VRAM, 16 GB RAM, `num_ctx=8192`, `q8_0` KV cache):
+* **Deterministic Layout Reading:** **120 / 120 (100.0%)** files read accurately in every cell with 100.0% own-check pass rate across all 5 layouts ([`docs/eval-baseline-strict-v2.md`](docs/eval-baseline-strict-v2.md)).
+* **Answering Results** (`baseline`: strict-v2; historical local 1.7B–4B Ollama models: legacy scorer, measured on Windows 11, RTX 4060 Laptop GPU 8 GB VRAM, 16 GB RAM, `num_ctx=8192`, `q8_0` KV cache):
 
 | Planner / Model | Loaded VRAM | Right | Wrong | Declined | Unanswerable Right | Held-out `expenses` | Checker Repaired | Median Latency | Report |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **`baseline` (rules only)** | `0 GB` | **92.7%** | **0.0%** | 7.3% | 100.0% | 92.0% | 0 | **0.01 s** | [eval-baseline.md](docs/eval-baseline.md) |
+| **`baseline` (rules only)** | `0 GB` | **92.7%** | **0.0%** | 7.3% | 100.0% | 92.0% | 0 | **0.01 s** | [eval-baseline-strict-v2.md](docs/eval-baseline-strict-v2.md) |
 | **`llm:qwen3.5:4b`** | `3.2 GB` | **82.8%** | 6.2% | 11.0% | 100.0% | **90.0%** | 277 | 4.32 s | [eval-llm-qwen3.5-4b.md](docs/eval-llm-qwen3.5-4b.md) |
 | `llm:qwen3:4b` | `3.3 GB` | 73.8% | 16.8% | 9.3% | 84.7% | 67.0% | 66 | 2.75 s | [eval-llm-qwen3-4b.md](docs/eval-llm-qwen3-4b.md) |
 | `llm:qwen3:1.7b` | `1.8 GB` | 24.3% | 35.7% | 40.0% | 80.6% | 23.0% | 204 | 4.09 s | [eval-llm-qwen3-1.7b.md](docs/eval-llm-qwen3-1.7b.md) |
 | `llm:qwen3.5:2b` | `2.4 GB` | 16.0% | 10.0% | 74.0% | 100.0% | 17.0% | 7 | 5.27 s | [eval-llm-qwen3.5-2b.md](docs/eval-llm-qwen3.5-2b.md) |
 
-> **Why `--planner auto` is the default:** In zero-shot `qwen3.5:4b`, Rust checker feedback rescued **277 plans** (`80.7%` right on reworded questions vs `77.1%` for rules), while remaining `wrong_plan` errors (`6.2%`) were mostly relative date bounds and group-max paraphrases. `--planner auto` runs deterministic rules first (**0.0% wrong**, ~10 ms) and falls back to the calendar-anchored few-shot `LLMPlanner` when rules decline. Controlled ablation harnesses (`--arm plan | plan-no-repair | direct-sql | direct-answer` + `vera eval-compare`) are built into `agent/vera/evals/` — exact GPU reproduction commands are in [`docs/run-the-model.md`](docs/run-the-model.md).
+> **Historical rationale for `--planner auto`:** In zero-shot `qwen3.5:4b`, Rust checker feedback rescued **277 plans** (`80.7%` right on reworded questions vs `77.1%` for rules), while remaining `wrong_plan` errors (`6.2%`) were mostly relative date bounds and group-max paraphrases. `--planner auto` runs deterministic rules first and falls back to the calendar-anchored few-shot `LLMPlanner` when rules decline. Controlled ablation harnesses (`--arm plan | plan-no-repair | direct-sql | direct-answer` + `vera eval-compare`) are built into `agent/vera/evals/` — exact GPU reproduction commands are in [`docs/run-the-model.md`](docs/run-the-model.md). The combined `auto` planner has not yet been benchmarked under strict-v2.
 
 ### 2. Independent Public Held-Out Evaluation (`10 domains / 100 questions`)
 
-To avoid evaluating only on generator-matched schemas, [`vera eval-public`](docs/eval-public.md) runs against 10 unseen non-financial domains (Olympic medals, city populations, energy generation, SaaS metrics, clinical sites, airline on-time rates, library circulation, e-commerce returns, university enrollment, renewable projects) and supports external **WikiTableQuestions** TSV splits via `--wtq-dir`.
+To avoid evaluating only on generator-matched schemas, [`vera eval-public`](docs/eval-public-strict-v2.md) runs against 10 unseen non-financial domains (Olympic medals, city populations, energy generation, SaaS metrics, clinical sites, airline on-time rates, library circulation, e-commerce returns, university enrollment, renewable projects) and supports external **WikiTableQuestions** TSV splits via `--wtq-dir`.
 
 | Planner | Tables Read Cleanly | Right (All) | Direct (60 Q) | Reworded (30 Q) | Unanswerable (10 Q) | Wrong | Declined | Median Latency | Report |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **`baseline` (rules)** | **10 / 10 (100.0%)** | **80.0%** | 91.7% | 50.0% | 100.0% | **0.0%** | 20.0% | **0.01 s** | [eval-public.md](docs/eval-public.md) |
+| **`baseline` (rules)** | **10 / 10 (100.0%)** | **80.0%** | 91.7% | 50.0% | 100.0% | **0.0%** | 20.0% | < 0.01 s | [eval-public-strict-v2.md](docs/eval-public-strict-v2.md) |
 
 ### 3. Hybrid RAG Cross-Sheet Retrieval (`4 workbooks / 24 data sheets / 62 queries`)
 
@@ -186,11 +188,11 @@ For full Ollama 8 GB / GPU configuration and local-model benchmark commands, see
 
 ---
 
-## Privacy & Safety Guarantees
+## Privacy & Safety Design
 
-1. **Zero external network access at run time.** Only one Python module ([`agent/vera/llm/ollama.py`](agent/vera/llm/ollama.py)) is allowed to open HTTP connections, strictly restricted to loopback (`127.0.0.1` / `localhost` / `::1`) with proxy bypass; an AST static test (`test_one_module_alone_may_open_a_connection`) enforces this across the codebase.
+1. **Local-first model integration.** Only one Python module ([`agent/vera/llm/ollama.py`](agent/vera/llm/ollama.py)) is allowed to open HTTP connections, strictly restricted to loopback (`127.0.0.1` / `localhost` / `::1`) with proxy bypass; an AST static test (`test_one_module_alone_may_open_a_connection`) enforces this across the codebase.
 2. **Schema-only LLM visibility in production.** Planners see column names, inferred types/roles, and sample dimension values — never raw report rows. Both `direct-sql` and `direct-answer` comparison arms are strictly isolated inside [`agent/vera/evals/arms.py`](agent/vera/evals/arms.py) on disposable eval stores and never exposed in CLI/HTTP production paths.
-3. **Every surfaced number is verified.** Query plans are validated against per-report JSON Schemas and `vera-core check` before SQL compilation; prose replies and investigation conclusions pass `answer.check_figures`, falling back to code templates on any ungrounded number.
+3. **Checked computations and bound evidence.** Query plans are validated against per-report JSON Schemas and `vera-core check` before SQL compilation. Query summaries are rendered from result cells with step ID, result-row index, metric, value and row context. The plan may still misinterpret intent. Conversational prose and investigation conclusions use `answer.check_figures`, which checks number membership, not full factual associations; these are not guaranteed hallucination-free.
 4. **No real or sensitive data.** All committed datasets and benchmarks use synthetic generators or public domain-independent tables.
 
 ---
@@ -207,7 +209,7 @@ cd ui    && npm run typecheck && npm test && npm run build
 
 ## Open Roadmap
 
-* **GPU local-model ablations & neural embeddings:** Run the upgraded prompt, `--arm plan-no-repair | direct-sql | direct-answer`, `vera eval-public --planner llm`, and `vera eval-retrieval --embedder ollama` (`nomic-embed-text`) via [`docs/run-the-model.md`](docs/run-the-model.md).
+* **GPU local-model ablations & neural embeddings (strict-v2):** Run the upgraded prompt, `--arm plan-no-repair | direct-sql | direct-answer`, `vera eval-public --planner llm`, and `vera eval-retrieval --embedder ollama` (`nomic-embed-text`) via [`docs/run-the-model.md`](docs/run-the-model.md).
 * **CPU-only 8 GB profiling:** Record end-to-end latency and peak memory footprints on CPU-only hardware.
 * **Complex document layouts:** Two-row headers, multiple tables on a single sheet, headerless exports, and PDF tables.
 * **Interactive Windows desktop validation:** Verify `setup.bat`, `run_vera.bat`, and the CI Windows bundle on native Windows hardware.

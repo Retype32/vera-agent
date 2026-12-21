@@ -202,17 +202,18 @@ def test_chat_action_holds_conversation_and_blocks_invented_figures(session, sho
     assert "999.99" not in blocked.text
 
 
-def test_model_worded_summary_uses_verified_figures_and_falls_back_on_drift(session, shop):
-    good = Canned(json.dumps(PLAN), "North led the stores with 430.50 in total sales.")
-    agent = Agent(session.store, LLMPlanner(good), wording_chat=good)
-    answer = agent.ask(shop, "best store?")
-    assert answer.status == "answered"
-    assert answer.text == "North led the stores with 430.50 in total sales."
-    # If the model alters a figure, Vera discards its prose and falls back to exact code wording.
-    drifted = Canned(json.dumps(PLAN), "North led the stores with 435.00 in total sales.")
-    safe = Agent(session.store, LLMPlanner(drifted), wording_chat=drifted).ask(shop, "best store?")
-    assert safe.status == "answered"
-    assert "435.00" not in safe.text and "430.50" in safe.text
+def test_query_summary_never_asks_model_to_relabel_verified_figures(session, shop):
+    # The answer path must not use a model's wording, even if it contains a valid number.
+    for misleading in ("South led with 430.50 in total sales.", "North led with 435.00 in total sales."):
+        chat = Canned(json.dumps(PLAN), misleading)
+        agent = Agent(session.store, LLMPlanner(chat), wording_chat=chat)
+        answer = agent.ask(shop, "best store?")
+        assert answer.status == "answered"
+        assert "North" in answer.text and "430.50" in answer.text
+        assert misleading not in answer.text and len(chat.seen) == 1
+        claim = answer.to_dict()["claims"][0]
+        assert claim["context"]["store"] == "North" and claim["value"] == "430.5"
+        assert claim["step_id"] == answer.trace[0]["id"] and claim["result_row"] == 0
 
 
 def test_calendar_context_and_fallback_eval_date_pinning(shop, tmp_path):
