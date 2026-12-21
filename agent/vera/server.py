@@ -1,5 +1,6 @@
 """The web service behind the page. It listens on this machine only.
 
+    POST /api/demo                     load a synthetic sample and guided questions
     POST /api/reports                  upload a report file → what it is
     GET  /api/reports                  the reports loaded in this session
     GET  /api/reports/{id}             one report: layout, profile, checks
@@ -40,6 +41,7 @@ from vera import audit as audits
 from vera import core
 from vera import profile as profiles
 from vera.core import CoreError
+from vera.demo import DEMO_QUESTIONS, load_demo
 from vera.investigate import investigate as run_investigation
 from vera.memory import Memory
 from vera.paths import REPO
@@ -169,6 +171,12 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
                 except CoreError as exc:
                     raise HTTPException(422, f"I could not read a table from that file: {exc}") from exc
                 return report.to_dict()
+
+    @app.post("/api/demo")
+    def demo() -> dict[str, Any]:
+        """One synthetic sample, never reading from the local library or a user-supplied path."""
+        with session_lock:
+            return {"report": load_demo(session).to_dict(), "questions": list(DEMO_QUESTIONS)}
 
     @app.get("/api/reports")
     def reports() -> list[dict[str, Any]]:

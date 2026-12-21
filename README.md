@@ -160,6 +160,17 @@ identifiers, questions, cell values, SQL or model responses. Run `vera metrics` 
 and latency; `VERA_CONVERSATION_LOG=off` disables logs. Detailed traces are opt-in and may contain sensitive
 information.
 
+## Try Vera
+
+- [Portable Windows preview (x64)](https://github.com/Retype32/vera-agent/releases/tag/v0.2.0-preview.1):
+  extract the ZIP, double-click `run_vera.bat`, and choose **Start interactive demo**. The baseline uses
+  the bundled engine and runtime; no developer toolchain or AI model is required. See the [Windows guide](docs/windows-preview.md).
+- [Standalone browser demo](https://github.com/Retype32/vera-agent/releases/download/v0.2.0-preview.1/vera-demo.html):
+  download and open the HTML file to explore actual recorded baseline results, checked SQL and audit
+  evidence on synthetic retail data. This offline replay is not a live query engine.
+- In the live app, try the total sales, net-by-store, ranking, unsupported-profit and duplicate-detection
+  walkthrough. Every query is run by the real local engine; all sample data is synthetic.
+
 ## Quick Start
 
 ### Option A — Docker (Zero Local Toolchain Setup)
@@ -188,7 +199,8 @@ agent/.venv/bin/vera ask work/samples/deposits_0_grouped.xls "Total counted by r
 agent/.venv/bin/vera serve --planner baseline    # or --planner auto when Ollama is running
 ```
 
-On Windows, `setup.bat` and `run_vera.bat` mirror the local build and launch flow (see [`docs/design.md`](docs/design.md#windows); CI verifies the Windows build bundle, while end-to-end native Windows desktop verification remains open).
+On Windows, source checkouts can use `setup.bat` and `run_vera.bat`. The portable preview skips setup entirely.
+CI tests the extracted bundle on a Windows runner; manual testing on a user's physical Windows desktop is still pending.
 
 For full Ollama 8 GB / GPU configuration and local-model benchmark commands, see [`docs/run-the-model.md`](docs/run-the-model.md).
 

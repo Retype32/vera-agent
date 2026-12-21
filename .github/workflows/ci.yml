@@ -47,17 +47,52 @@ jobs:
           npm run typecheck
           npm test
           npm run build
-      - name: Windows bundle
-        if: matrix.os == 'windows-latest'
-        shell: bash
+      - name: Build standalone browser demo
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          mkdir -p bundle/bin bundle/ui
-          cp core/target/release/vera-core.exe bundle/bin/
-          cp -r ui/dist bundle/ui/dist
-          cp -r agent sql docs README.md setup.bat run_vera.bat bundle/
-          rm -rf bundle/agent/.venv bundle/agent/vera.egg-info
+          python scripts/build_demo.py --out generated-demo.html
+      - name: Build portable Windows release
+        if: matrix.os == 'windows-latest'
+        run: python scripts/package_windows.py
+      - name: Test relocated Windows release
+        if: matrix.os == 'windows-latest'
+        run: python scripts/smoke_windows.py
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'windows-latest'
         with:
           name: vera-windows
-          path: bundle
+          path: |
+            release/vera-windows-x64.zip
+            release/vera-demo.html
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  # Explicit one-time preview publication from the reviewed portfolio branch only.
+  # Never publishes from a pull-request event or ordinary branch pushes.
+  release-preview:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/portfolio/phase-1-reliability' &&
+      github.event.head_commit.message == 'Build and publish Vera v0.2.0-preview.1'
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vera-windows
+          path: release
+      - name: Publish preview on the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          gh release create v0.2.0-preview.1 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Vera v0.2.0-preview.1 — Windows portable preview" \
+            --notes-file ../docs/releases/v0.2.0-preview.1.md \
+            vera-windows-x64.zip vera-demo.html SHA256SUMS.txt

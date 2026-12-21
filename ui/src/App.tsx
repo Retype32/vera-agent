@@ -16,6 +16,7 @@ export function App() {
   const [reports, setReports] = useState<Report[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("reading");
+  const [demoQuestions, setDemoQuestions] = useState<Record<string, string[]>>({});
   const [planner, setPlanner] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +46,25 @@ export function App() {
     }
   }
 
+  async function loadDemo() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { report: sample, questions } = await api.demo();
+      setReports((all) => [...all.filter((r) => r.id !== sample.id), sample]);
+      setDemoQuestions((all) => ({ ...all, [sample.id]: questions }));
+      setCurrent(sample.id);
+      setMode("workspace");
+      setTab("reading");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const report = reports.find((r) => r.id === current) ?? null;
+  const isDemo = report !== null && Boolean(demoQuestions[report.id]);
   const replace = (updated: Report) => setReports((all) => all.map((r) => (r.id === updated.id ? updated : r)));
 
   return (
@@ -68,7 +87,7 @@ export function App() {
           <span className="mark">V</span>
           <div>
             <h1>Vera</h1>
-            <p>Reads any report. Every figure is computed, never guessed.</p>
+            <p>Local report analysis with checked query results.</p>
           </div>
         </div>
         <div className="status">
@@ -107,6 +126,9 @@ export function App() {
             <button className="chip add" disabled={busy} onClick={() => picker.current?.click()}>
               {busy ? "Reading…" : reports.length ? "+ Add a report" : "Choose a report"}
             </button>
+            <button className="chip add demo-chip" disabled={busy} onClick={() => void loadDemo()}>
+              Try synthetic demo
+            </button>
             <input
               ref={picker}
               type="file"
@@ -131,16 +153,46 @@ export function App() {
 
           {!report && (
             <section className="empty">
-              <h2>Drop a report here</h2>
+              <h2>Analyse a report</h2>
               <p>
                 Excel (.xlsx, .xls) or CSV, in whatever layout it was exported. Vera finds the table, works out what the
                 columns are, and checks its reading against the report's own totals before answering anything.
               </p>
+              <div className="demo-intro">
+                <h3>Explore Vera in two minutes</h3>
+                <p>Load a fictional retail report, ask questions, inspect the checked SQL and identify a duplicate.
+                  No uploads or language model required.</p>
+                <button className="primary" disabled={busy} onClick={() => void loadDemo()}>
+                  {busy ? "Loading…" : "Start interactive demo"}
+                </button>
+              </div>
             </section>
           )}
 
           {report && (
             <main>
+              {isDemo && (
+                <section className="demo-guide" aria-label="Synthetic report walkthrough">
+                  <div>
+                    <span className="demo-label">Synthetic data · {report.rows} rows</span>
+                    <h2>Explore the evidence</h2>
+                    <p>Follow the report from ingestion to checked answers and audit findings.</p>
+                  </div>
+                  <div className="demo-steps">
+                    <button className={tab === "reading" ? "on" : ""} onClick={() => setTab("reading")}>
+                      Inspect report
+                    </button>
+                    <button className={tab === "ask" ? "on" : ""} onClick={() => setTab("ask")}>
+                      Ask & verify
+                    </button>
+                    <button className={tab === "audit" ? "on" : ""} onClick={() => setTab("audit")}>
+                      Find the duplicate
+                    </button>
+                  </div>
+                  <small>In Ask, choose a suggested question and expand “How I got this”. Try the profit question:
+                    this report does not include profit.</small>
+                </section>
+              )}
               <div className="tabs" role="tablist">
                 {(
                   [
@@ -160,6 +212,7 @@ export function App() {
                 <Ask
                   key={report.id}
                   report={report}
+                  demoQuestions={demoQuestions[report.id]}
                   answers={conversations[report.id] ?? []}
                   onAnswer={(a) => setConversations((c) => ({ ...c, [report.id]: [...(c[report.id] ?? []), a] }))}
                 />

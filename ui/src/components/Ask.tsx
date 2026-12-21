@@ -8,6 +8,7 @@ import { RichText } from "./RichText";
 interface Props {
   report: Report;
   answers: Answer[];
+  demoQuestions?: string[];
   onAnswer: (a: Answer) => void;
 }
 
@@ -151,7 +152,7 @@ function AnswerCard({ report, answer }: { report: Report; answer: Answer }) {
   );
 }
 
-export function Ask({ report, answers, onAnswer }: Props) {
+export function Ask({ report, answers, demoQuestions, onAnswer }: Props) {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -184,11 +185,11 @@ export function Ask({ report, answers, onAnswer }: Props) {
           Some checks on my reading of this file failed (see “What I read”). Answers may be affected.
         </p>
       )}
-      {answers.length === 0 && (
+      {(answers.length === 0 || demoQuestions) && (
         <div className="starters">
-          <p className="muted">Ask anything this report can answer. For example:</p>
-          {suggestions(report).map((s) => (
-            <button key={s} onClick={() => void ask(s)}>
+          <p className="muted">{demoQuestions ? "Try a guided question:" : "Ask anything this report can answer. For example:"}</p>
+          {(demoQuestions ?? suggestions(report)).map((s) => (
+            <button key={s} disabled={busy} onClick={() => void ask(s)}>
               {s}
             </button>
           ))}

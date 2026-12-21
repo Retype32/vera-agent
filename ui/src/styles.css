@@ -982,3 +982,33 @@ pre {
     font-size: 17px;
   }
 }
+
+
+/* Synthetic report walkthrough uses the real local API, not canned responses. */
+.demo-intro {
+  margin: 24px auto 0;
+  max-width: 520px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: left;
+}
+.demo-intro p { margin: 10px 0 16px; }
+.demo-guide {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.demo-label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 5px; }
+.demo-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-steps .on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.demo-chip { border-color: var(--accent); color: var(--accent); }

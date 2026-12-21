@@ -98,3 +98,22 @@ def test_local_browser_boundary_allows_same_origin_and_no_cache(client):
     assert result.headers["cache-control"] == "no-store"
     assert result.headers["x-frame-options"] == "DENY"
     assert client.get("/api/health", headers={"Host": "[::1]:8756"}).status_code == 200
+
+
+def test_synthetic_demo_runs_real_reader_checker_and_audit(client):
+    sample = client.post("/api/demo")
+    assert sample.status_code == 200
+    report = sample.json()["report"]
+    questions = sample.json()["questions"]
+    assert report["rows"] == 12 and report["profile"]["checks_passed"]
+    assert report["file_name"] == "vera-synthetic-retail.csv"
+    assert client.post("/api/demo").json()["report"]["id"] == report["id"]
+    assert len(client.get("/api/reports").json()) == 1
+    answers = [client.post(f"/api/reports/{report['id']}/ask", json={"question": q}).json() for q in questions]
+    assert [a["status"] for a in answers] == ["answered", "answered", "answered", "cannot_answer"]
+    assert answers[0]["rows"] == [["11100"]]
+    assert answers[1]["rows"] == [["Alder", "3920"], ["Birch", "4420"], ["Cedar", "2525"]]
+    assert answers[2]["rows"] == [["Birch", "4550"]]
+    assert all(a["claims"] and a["trace"] for a in answers[:3])
+    findings = client.get(f"/api/reports/{report['id']}/audit").json()
+    assert any(f["rule"] == "duplicate_rows" and f["rows"] == [8, 9] for f in findings)

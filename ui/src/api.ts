@@ -43,6 +43,7 @@ function json(body: unknown): RequestInit {
 
 export const api = {
   health: () => call<{ ok: boolean; planner: string; reports: number }>("/api/health"),
+  demo: () => call<{ report: Report; questions: string[] }>("/api/demo", { method: "POST" }),
   upload: (file: File) => {
     const form = new FormData();
     form.append("file", file);
