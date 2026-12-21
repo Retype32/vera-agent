@@ -47,6 +47,8 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+      - name: Release packaging tests
+        run: python -m pytest -q scripts/test_package_windows.py
       - name: Build standalone browser demo
         if: matrix.os == 'ubuntu-latest'
         run: |

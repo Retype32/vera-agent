@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tomllib
+import zipfile
 from pathlib import Path
 
 from build_demo import build
@@ -37,6 +38,10 @@ def copy_python(runtime: Path) -> None:
          "--no-compile", "--target", str(site), *projects["project"]["dependencies"]],
         check=True,
     )
+    # pip target installs console-script wrappers in bin/ that point to the CI interpreter.
+    # The bundle launches via python -m, so keep only the importable package files.
+    for scripts in ("bin", "Scripts"):
+        shutil.rmtree(site / scripts, ignore_errors=True)
     # Windows path isolation resolves everything relative to the extracted runtime.
     (runtime / f"python{version}._pth").write_text(
         ".\nDLLs\nLib\nLib/site-packages\n../agent\nimport site\n", encoding="ascii",
@@ -46,6 +51,16 @@ def copy_python(runtime: Path) -> None:
         text=True,
     )
     (runtime / "THIRD-PARTY-PYTHON.txt").write_text(frozen, encoding="utf-8")
+
+
+def make_zip(stage: Path, archive: Path) -> Path:
+    """Clamp old Python/toolchain file timestamps to ZIP's supported date range."""
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=6, strict_timestamps=False) as output:
+        for path in sorted(stage.rglob("*")):
+            if path.is_file():
+                output.write(path, path.relative_to(stage.parent).as_posix())
+    return archive
 
 
 def main() -> None:
@@ -85,11 +100,11 @@ def main() -> None:
                 shutil.copy2(path, notices / f"{package['name']}-{package['version']}-{path.name}")
     build(OUT / "vera-demo.html")
     shutil.copy2(OUT / "vera-demo.html", stage / "vera-demo.html")
-    archive = Path(shutil.make_archive(str(OUT / NAME), "zip", root_dir=OUT, base_dir=NAME))
+    archive = make_zip(stage, OUT / f"{NAME}.zip")
     assets = [archive, OUT / "vera-demo.html"]
     (OUT / "SHA256SUMS.txt").write_text("".join(
         f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in assets
-    ), encoding="ascii")
+    ), encoding="ascii", newline="\n")
     print(f"Built {archive.name} ({archive.stat().st_size / 1024**2:.1f} MiB)")
 
 
