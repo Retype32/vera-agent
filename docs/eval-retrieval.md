@@ -1,5 +1,7 @@
 # Vera Hybrid RAG retrieval evaluation (`hash:512`)
 
+> Historical v1 benchmark. Labels partly depended on the retrieval system itself, and the reported recall columns are hit rates. See [independently labelled retrieval-v2](eval-retrieval-v2.md) for the current results.
+
 Corpus: 4 multi-sheet workbooks (24 remembered data sheets across 6 report categories; Notes and empty sheets filtered out). Queries: 62 cross-sheet routing queries (exact, typos, morphological/paraphrase, value lookup).
 
 ## Overall retrieval metrics

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import statistics
 import tempfile
 import time
@@ -10,17 +13,7 @@ from pathlib import Path
 
 from vera import synth
 from vera.memory import Memory
-from vera.retrieve import Embedder, choose_embedder
-
-#: Category tag produced by `vera.categorize` for each synthetic family.
-_FAMILY_TO_CATEGORY = {
-    "deposits": "cash",
-    "sales": "sales",
-    "timesheets": "workforce",
-    "stock": "inventory",
-    "ledger": "finance",
-    "expenses": "expenses",
-}
+from vera.retrieve import Embedder, choose_embedder, report_rrf
 
 #: Schema-level queries per category spanning exact terms, typos, and morphological/paraphrase forms.
 _SCHEMA_QUERIES: dict[str, list[tuple[str, str]]] = {
@@ -87,15 +80,62 @@ _SCHEMA_QUERIES: dict[str, list[tuple[str, str]]] = {
 }
 
 
+# Use the same candidate budget as Memory.best_report, not a smaller evaluation-only pool.
+MODES = ("lexical", "dense", "hybrid", "report-rrf")
+LABELS = {
+    "lexical": "Lexical (SQL TF-IDF + Jaro-Winkler)",
+    "dense": "Dense",
+    "hybrid": "Hybrid (Lexical + Dense RRF)",
+    "report-rrf": "Report-level RRF (experimental)",
+}
+
+
 def _ranked_reports(memory: Memory, query: str, mode: str) -> list[str]:
-    scores: dict[str, float] = {}
-    for hit in memory.search(query, limit=60, mode=mode):
-        scores[hit.report_id] = scores.get(hit.report_id, 0.0) + hit.score
-    return [rid for rid, _ in sorted(scores.items(), key=lambda kv: -kv[1])]
+    if mode == "report-rrf":
+        return [rid for rid, _ in report_rrf(
+            memory.search(query, limit=200, mode="lexical"),
+            memory.search(query, limit=200, mode="dense"),
+        )]
+    _, ranked = memory.best_report(query, mode=mode)
+    return [rid for rid, _ in ranked]
 
 
-def _pct(part: int, whole: int) -> str:
-    return f"{100 * part / whole:.1f}%" if whole else "—"
+def _gold_queries(
+    sheets: dict[str, synth.Written],
+) -> list[tuple[str, str, set[str]]]:
+    """Labels come exclusively from the generator, never from categories or search results."""
+    by_family: dict[str, set[str]] = defaultdict(set)
+    holders: dict[str, set[str]] = defaultdict(set)
+    hints: dict[str, str] = {}
+    for key, written in sheets.items():
+        by_family[written.truth.family].add(key)
+        text_cols = [c.header for c in written.truth.columns if c.type == "text"]
+        for row in written.rows:
+            for column in text_cols:
+                value = str(row[column]).strip()
+                holders[value.casefold()].add(key)
+        if text_cols and written.rows:
+            value = str(written.rows[0][text_cols[0]]).strip()
+            if len(value) >= 4:
+                hints.setdefault(value.casefold(), value)
+
+    queries = [
+        (tier, question, by_family[family])
+        for family, qlist in _SCHEMA_QUERIES.items()
+        for tier, question in qlist
+    ]
+    for low, value in list(hints.items())[:24]:
+        queries.append(("value", f"show records mentioning {value}", holders[low]))
+    return queries
+
+
+def _metrics(ranked: list[str], targets: set[str]) -> tuple[int, int, float, float]:
+    """Hit@k is any match; Recall@3 measures the fraction of all relevant reports found."""
+    hit1 = int(bool(ranked and ranked[0] in targets))
+    hit3 = int(bool(set(ranked[:3]) & targets))
+    recall3 = len(set(ranked[:3]) & targets) / len(targets)
+    rr = next((1.0 / i for i, rid in enumerate(ranked, 1) if rid in targets), 0.0)
+    return hit1, hit3, recall3, rr
 
 
 def run_retrieval_eval(
@@ -103,143 +143,93 @@ def run_retrieval_eval(
     *,
     embedder_mode: str = "hash",
     seed: int = 7,
+    log: Path | None = None,
 ) -> str:
-    """Ingest 4 multi-sheet workbooks (24 data sheets + notes/empty) and benchmark retrieval modes."""
-    chosen_embedder = embedder or choose_embedder(embedder_mode)
-    if chosen_embedder is None:
-        raise ValueError("Retrieval evaluation requires an active embedder (hash, ollama, or auto).")
+    """Compare report ranking methods on independently labelled synthetic workbook sheets."""
+    chosen = embedder or choose_embedder(embedder_mode)
+    if chosen is None:
+        raise ValueError("Retrieval evaluation requires an active embedder.")
+    model_info = getattr(chosen, "model_info", None)
+    info = model_info() if model_info is not None else None
+    if model_info is not None and info is None:
+        raise ValueError(f"Embedding model {chosen.name} is not available locally.")
+    digest = info.get("digest") if info else None
 
+    records: list[dict] = []
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        memory = Memory(base / "retrieval_eval.duckdb", embedder=chosen_embedder)
+        memory = Memory(base / "retrieval_eval.duckdb", embedder=chosen)
         try:
-            by_cat: dict[str, set[str]] = defaultdict(set)
-            # Build 4 workbooks, each containing all 6 families plus Notes & Empty sheets.
-            # Extract sheet-unique text values where available for fine-grained single-sheet routing queries.
-            queries: list[tuple[str, str, set[str]]] = []
-            sheet_values: list[tuple[str, str, str]] = []  # (report_id, category, unique_hint)
-
+            sheets: dict[str, synth.Written] = {}
+            report_keys: dict[str, str] = {}
             for wb_idx in range(4):
                 truths = [synth.make(family, seed * 100 + wb_idx * 10 + j)
                           for j, family in enumerate(synth.FAMILIES)]
                 wb_path, written = synth.write_workbook(truths, base, f"pack_{wb_idx}")
-                remembered = memory.remember(wb_path)
-                for item in remembered:
-                    if item.status != "new" or not item.id:
-                        continue
-                    by_cat[item.category].add(item.id)
-                    if item.sheet and item.sheet in written:
-                        w = written[item.sheet]
-                        # Find a text dimension/id value in this sheet for value-lookup tests.
-                        text_cols = [c.header for c in w.truth.columns if c.type == "text"]
-                        if text_cols and w.rows:
-                            val = str(w.rows[0][text_cols[0]])
-                            if len(val) >= 4:
-                                sheet_values.append((item.id, item.category, val))
+                sheets.update({f"{wb_path.stem}/{name}": w for name, w in written.items()})
+                for item in memory.remember(wb_path):
+                    if item.status == "new" and item.id and item.sheet in written:
+                        report_keys[item.id] = f"{wb_path.stem}/{item.sheet}"
 
-            # Build balanced query suite: 36 schema queries + value queries whose text appears in specific reports.
-            for family, qlist in _SCHEMA_QUERIES.items():
-                cat = _FAMILY_TO_CATEGORY[family]
-                targets = by_cat[cat]
-                for tier, text in qlist:
-                    queries.append((tier, text, targets))
+            # Fail loudly if ingestion changes the corpus instead of rewarding missing reports.
+            if set(report_keys.values()) != set(sheets) or len(memory.reports()) != len(sheets):
+                raise ValueError(f"Expected {len(sheets)} data sheets; remembered {len(memory.reports())}.")
+            queries = _gold_queries(sheets)
+            fingerprint = hashlib.sha256(json.dumps(
+                [(tier, q, sorted(targets)) for tier, q, targets in queries],
+                ensure_ascii=False, separators=(",", ":"),
+            ).encode()).hexdigest()
 
-            # Add exact value-lookup queries (pick distinct values across families)
-            seen_vals: set[str] = set()
-            added_vals = 0
-            for rid, _cat, val in sheet_values:
-                low = val.lower()
-                if low in seen_vals:
-                    continue
-                seen_vals.add(low)
-                # Find every remembered report containing that exact value string so truth is fair.
-                holders = {
-                    h.report_id for h in memory.search(val, limit=50, mode="lexical")
-                } or {rid}
-                queries.append(("value", f"show records mentioning {val}", holders))
-                added_vals += 1
-                if added_vals >= 24:
-                    break
-
-            modes = ("lexical", "dense", "hybrid")
-            summary: dict[str, dict[str, float | int | str]] = {}
-            by_tier_r1: dict[tuple[str, str], list[int]] = defaultdict(list)
-
-            for mode in modes:
-                r1_hits = 0
-                r3_hits = 0
-                rr_sum = 0.0
-                ms_list: list[float] = []
-                for tier, qtext, targets in queries:
+            for mode in MODES:
+                for tier, question, targets in queries:
                     t0 = time.perf_counter()
-                    ranked = _ranked_reports(memory, qtext, mode)
-                    ms_list.append((time.perf_counter() - t0) * 1000.0)
-                    hit1 = 1 if (ranked and ranked[0] in targets) else 0
-                    hit3 = 1 if any(r in targets for r in ranked[:3]) else 0
-                    rr = 0.0
-                    for idx, rid in enumerate(ranked, start=1):
-                        if rid in targets:
-                            rr = 1.0 / idx
-                            break
-                    r1_hits += hit1
-                    r3_hits += hit3
-                    rr_sum += rr
-                    by_tier_r1[(mode, tier)].append(hit1)
-
-                n = len(queries)
-                summary[mode] = {
-                    "n": n,
-                    "r1": _pct(r1_hits, n),
-                    "r3": _pct(r3_hits, n),
-                    "mrr": f"{rr_sum / n:.3f}" if n else "—",
-                    "median_ms": f"{statistics.median(ms_list):.2f}",
-                }
-
-            report_count = len(memory.reports())
+                    ranked = [report_keys[rid] for rid in _ranked_reports(memory, question, mode)]
+                    ms = (time.perf_counter() - t0) * 1000
+                    h1, h3, r3, rr = _metrics(ranked, targets)
+                    records.append({
+                        "version": "retrieval-v2", "seed": seed, "fingerprint": fingerprint,
+                        "embedder": chosen.name, "model_digest": digest, "mode": mode,
+                        "tier": tier, "question": question,
+                        "gold": sorted(targets), "ranked": ranked, "hit1": h1, "hit3": h3,
+                        "recall3": r3, "rr": rr, "ms": ms,
+                    })
         finally:
             memory.close()
 
+    if log is not None:
+        log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8")
+
+    def pct(rows: list[dict], key: str) -> str:
+        return f"{100 * statistics.mean(r[key] for r in rows):.1f}%"
+
     lines = [
-        f"# Vera Hybrid RAG retrieval evaluation (`{chosen_embedder.name}`)",
-        "",
-        f"Corpus: 4 multi-sheet workbooks ({report_count} remembered data sheets across 6 report categories; "
-        "Notes and empty sheets filtered out). "
-        f"Queries: {len(queries)} cross-sheet routing queries (exact, typos, morphological/paraphrase, value lookup).",
-        "",
-        "## Overall retrieval metrics",
-        "",
-        "| Mode | Queries | Recall@1 | Recall@3 | MRR | Median ms |",
-        "|---|---:|---:|---:|---:|---:|",
+        f"# Vera retrieval evaluation (retrieval-v2, `{chosen.name}`)", "",
+        f"Seed: {seed}. Corpus: {len(sheets)} synthetic data sheets in 4 workbooks. "
+        f"Queries: {len(queries)}. Gold labels: generator family and exact text-cell membership.",
+        f"Query/label SHA-256: `{fingerprint}`.", "",
+        "Hit@k = at least one relevant sheet in the top k; Recall@3 = fraction of relevant sheets found.",
+        "The report-level RRF arm is experimental; it does not change automatic routing.", "",
+        "## Overall retrieval metrics", "",
+        "| Mode | Queries | Hit@1 | Hit@3 | Recall@3 | MRR | Median ms | P95 ms |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    labels = {
-        "lexical": "Lexical (SQL TF-IDF + Jaro-Winkler)",
-        "dense": f"Dense ({chosen_embedder.name})",
-        "hybrid": "Hybrid (Lexical + Dense RRF)",
-    }
-    for mode in ("lexical", "dense", "hybrid"):
-        s = summary[mode]
-        lines.append(f"| {labels[mode]} | {s['n']} | {s['r1']} | {s['r3']} | {s['mrr']} | {s['median_ms']} |")
+    if digest:
+        lines[2:2] = [f"Embedding model digest: `{digest}`.", ""]
+    for mode in MODES:
+        rows = [r for r in records if r["mode"] == mode]
+        latencies = sorted(r["ms"] for r in rows)
+        label = f"Dense (`{chosen.name}`)" if mode == "dense" else LABELS[mode]
+        lines.append(
+            f"| {label} | {len(rows)} | {pct(rows, 'hit1')} | {pct(rows, 'hit3')} | "
+            f"{pct(rows, 'recall3')} | {statistics.mean(r['rr'] for r in rows):.3f} | "
+            f"{statistics.median(latencies):.2f} | {latencies[math.ceil(0.95 * len(rows)) - 1]:.2f} |"
+        )
 
-    lines += [
-        "",
-        "## Recall@1 by query type",
-        "",
-        "| Query type | Asked | Lexical R@1 | Dense R@1 | Hybrid RRF R@1 |",
-        "|---|---:|---:|---:|---:|",
-    ]
-    for tier, title in (
-        ("exact", "Exact schema/domain terms"),
-        ("typo", "Misspelled queries"),
-        ("morphological", "Morphological / inflected paraphrases"),
-        ("compound", "Compound / semantic paraphrases"),
-        ("value", "Cell-value lookups"),
-    ):
-        n = len(by_tier_r1[("lexical", tier)])
-        if not n:
-            continue
-        lex_r1 = _pct(sum(by_tier_r1[("lexical", tier)]), n)
-        den_r1 = _pct(sum(by_tier_r1[("dense", tier)]), n)
-        hyb_r1 = _pct(sum(by_tier_r1[("hybrid", tier)]), n)
-        lines.append(f"| {title} | {n} | {lex_r1} | {den_r1} | {hyb_r1} |")
-
+    lines += ["", "## Hit@1 by query type", "",
+              "| Query type | Asked | Lexical | Dense | Hybrid | Report RRF |",
+              "|---|---:|---:|---:|---:|---:|"]
+    for tier in ("exact", "typo", "morphological", "compound", "value"):
+        cells = [[r for r in records if r["mode"] == mode and r["tier"] == tier] for mode in MODES]
+        if cells[0]:
+            lines.append(f"| {tier} | {len(cells[0])} | " + " | ".join(pct(c, "hit1") for c in cells) + " |")
     return "\n".join(lines) + "\n"

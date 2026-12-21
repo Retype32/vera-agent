@@ -23,13 +23,15 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -46,6 +48,23 @@ from vera.store import plain, quote
 
 MAX_UPLOAD = 50 * 1024 * 1024
 ALLOWED = {".xlsx", ".xlsm", ".xls", ".xlsb", ".ods", ".csv", ".tsv", ".txt"}
+
+
+def _local_authority(authority: str) -> tuple[str, int] | None:
+    """Parse a browser Host or Origin authority without doing DNS resolution."""
+    try:
+        # Host is an authority, never a path or a user-info-bearing URI.
+        parsed = urlsplit("//" + authority)
+        name = parsed.hostname or ""
+        if parsed.username is not None or parsed.password is not None or parsed.path or parsed.query or parsed.fragment:
+            return None
+        if name != "localhost" and not ipaddress.ip_address(name).is_loopback:
+            return None
+        if "%" in name or parsed.port == 0:
+            return None
+        return name, parsed.port or 80
+    except ValueError:
+        return None
 
 
 class Question(BaseModel):
@@ -78,6 +97,35 @@ class SolveRequest(BaseModel):
 def create_app(session: Session | None = None, memory: Memory | None = None) -> FastAPI:
     session = session or Session()
     app = FastAPI(title="Vera", docs_url=None, redoc_url=None, openapi_url=None)
+    @app.middleware("http")
+    async def local_browser_boundary(request: Request, call_next):
+        # A local unauthenticated service must not trust an arbitrary Host (DNS rebinding)
+        # or a cross-origin browser request (including form-based state changes).
+        host = _local_authority(request.headers.get("host", ""))
+        if host is None:
+            return JSONResponse({"detail": "Vera only accepts local Host headers."}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin is not None:
+            try:
+                parsed = urlsplit(origin)
+                valid_origin = (
+                    parsed.scheme == "http" and _local_authority(parsed.netloc) == host
+                    and not (parsed.path or parsed.query or parsed.fragment)
+                )
+            except ValueError:
+                valid_origin = False
+            if not valid_origin:
+                return JSONResponse({"detail": "Cross-origin requests are not allowed."}, status_code=403)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     kept: dict[str, Memory] = {"memory": memory} if memory else {}
     mem_lock = threading.RLock()
     session_lock = threading.RLock()

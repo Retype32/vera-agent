@@ -111,17 +111,32 @@ To avoid evaluating only on generator-matched schemas, [`vera eval-public`](docs
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | **`baseline` (rules)** | **10 / 10 (100.0%)** | **80.0%** | 91.7% | 50.0% | 100.0% | **0.0%** | 20.0% | < 0.01 s | [eval-public-strict-v2.md](docs/eval-public-strict-v2.md) |
 
-### 3. Hybrid RAG Cross-Sheet Retrieval (`4 workbooks / 24 data sheets / 62 queries`)
+### 3. Cross-sheet retrieval: independent relevance labels
 
-`vera eval-retrieval` ingests 4 multi-sheet workbooks (24 data sheets across 6 categories, filtering out Notes and Empty sheets) and scores top-k sheet routing across exact terms, typos, morphological inflections, compound paraphrases, and cell-value lookups.
+`vera eval-retrieval` evaluates 24 synthetic data sheets in four workbooks using generator family and exact
+cell-value membership as gold labels, not the predicted category or lexical search output. Results below use
+the same top-200 descriptor candidate budget as the automatic router. Hit@k means any relevant sheet;
+Recall@3 is the fraction of all relevant sheets returned.
 
-| Retrieval Mode | Queries | Recall@1 | Recall@3 | MRR | Median ms | Compound Paraphrase R@1 | Report |
-|---|---:|---:|---:|---:|---:|---:|---|
-| **Lexical** (SQL TF-IDF + Jaro-Winkler) | 62 | **95.2%** | **95.2%** | **0.955** | **14.64 ms** | 75.0% | [eval-retrieval.md](docs/eval-retrieval.md) |
-| **Dense** (`hash:512` offline baseline) | 62 | 88.7% | 88.7% | 0.899 | 35.40 ms | 75.0% | [eval-retrieval.md](docs/eval-retrieval.md) |
-| **Hybrid (Lexical + Dense RRF)** | 62 | **95.2%** | **95.2%** | 0.953 | 53.76 ms | 75.0% | [eval-retrieval.md](docs/eval-retrieval.md) |
+| Retrieval mode | Hit@1 (seed 7 / 19) | Hit@3 (seed 7 / 19) | Recall@3 (seed 7 / 19) |
+|---|---:|---:|---:|
+| Lexical (TF-IDF + Jaro-Winkler) | 95.2% / 95.1% | 95.2% / 95.1% | 74.2% / 73.8% |
+| Dense (offline `hash:512`) | 88.7% / 86.9% | 88.7% / 86.9% | 68.5% / 67.2% |
+| Hybrid descriptor RRF (current router) | 93.5% / 93.4% | 95.2% / 95.1% | 73.8% / 73.4% |
+| Experimental report-level RRF | 95.2% / 95.1% | 96.8% / 96.7% | 72.4% / 72.1% |
 
-* Swapping offline `HashEmbedder` (`hash:512`) for neural local vectors (`OllamaEmbedder` with `nomic-embed-text`) requires only `--embedder ollama` or `VERA_EMBEDDER=ollama|auto` (see [`docs/run-the-model.md`](docs/run-the-model.md#8-public-held-out-and-neural-embedding-hybrid-rag-benchmarks)).
+See the complete [seed 7 (62 queries)](docs/eval-retrieval-v2.md) and
+[seed 19 (61 queries)](docs/eval-retrieval-v2-seed19.md) reports. Report-level fusion raises compound-paraphrase
+Hit@1 from 75.0% to 83.3% on both seeds, but loses some multi-report recall and latency versus lexical-only.
+It is an experimental ablation, not a production default; the benchmark scores ranking rather than the
+router's clarification policy. The hash encoder is not a trained neural embedding model.
+The [original retrieval report](docs/eval-retrieval.md) is historical: v1 used retrieval-derived labels and
+called hit rate recall, so the numbers are not directly comparable.
+
+Run real local neural embeddings with `vera eval-retrieval --embedder ollama` after installing the configured
+embedding model. Fresh neural/LLM ablations remain to be measured with real model weights.
+Use `vera eval-matrix --model qwen3.5:4b --suite held-out --out-dir work/eval/matrix` to run six matched
+comparison arms; the CLI refuses absent model tags and records model digests/settings in the JSONL logs.
 
 ### 4. Single-File DuckDB Memory Throughput
 
@@ -131,6 +146,19 @@ Measured with `vera speed --rows 100000` (see [`docs/memory.md`](docs/memory.md#
 - Re-ingest unchanged file (SHA-256 skip): **12 ms** | Stored manager's brief: **1.2 ms** | Filtered 100-row slice: **6 ms** | Two-word search: **9 ms** | Checked question query: **7 ms**.
 
 ---
+
+## Security and operations
+
+Vera is a single-user local application, not an authenticated public service. The Ollama client validates a
+plain loopback origin, disables proxies/redirects, and requires exact installed model tags for benchmark runs.
+The local web API rejects non-loopback hosts and cross-origin browser requests. Raw SQL is used only for the
+explicit weak benchmark arm, in a single-table scratch DuckDB connection with external access disabled;
+interactive answers continue through the Rust checker. See the [security and operations notes](docs/security-operations.md).
+
+Default interactive telemetry records status, latency, checker rejections and token counts without report
+identifiers, questions, cell values, SQL or model responses. Run `vera metrics` to inspect aggregate counts
+and latency; `VERA_CONVERSATION_LOG=off` disables logs. Detailed traces are opt-in and may contain sensitive
+information.
 
 ## Quick Start
 
@@ -184,7 +212,9 @@ For full Ollama 8 GB / GPU configuration and local-model benchmark commands, see
 | `vera eval [--planner ...] [--arm ...] [--log PATH] [--out PATH]` | Benchmark reading & answering (`plan`, `plan-no-repair`, `direct-sql`, `direct-answer`) |
 | `vera eval-compare LOG… [--out PATH]` | Aggregate JSONL eval logs into a side-by-side Markdown comparison table |
 | `vera eval-public [--wtq-dir DIR] [--planner ...] [--out PATH]` | Evaluate on the 10-domain 100Q held-out suite or local WikiTableQuestions TSV splits |
-| `vera eval-retrieval [--embedder hash\|ollama\|auto] [--out PATH]` | Benchmark Lexical vs Dense vs Hybrid RRF sheet routing (`Recall@1`, `Recall@3`, `MRR`) |
+| `vera eval-retrieval [--embedder hash\|ollama\|auto] [--seed N] [--log PATH] [--out PATH]` | Compare four sheet-ranking arms on independent relevance labels |
+| `vera eval-matrix --model TAG --out-dir PATH` | Matched rules/LLM/repair/direct-SQL/direct-answer ablation |
+| `vera metrics [--log PATH]` | Summarize local content-free latency, status and checker counters |
 
 ---
 

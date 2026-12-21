@@ -183,6 +183,7 @@ def run_public_eval(
         valid = ", ".join(arms.ARMS)
         raise ValueError(f"Unknown eval arm '{arm}'. Valid arms: {valid}.")
     chat = arms.extract_chat(planner)
+    manifest = arms.model_manifest(chat)
     if arm in ("direct-sql", "direct-answer") and chat is None:
         raise ValueError(f"Evaluation arm '{arm}' requires a language model planner (--planner llm or auto).")
 
@@ -247,7 +248,7 @@ def run_public_eval(
                                 record = {
                                     "table": tbl.id, "file": tbl.file_name, "id": q.id, "tier": q.tier,
                                     "kind": q.kind, "question": q.text, "planner": planner.name,
-                                    "arm": arm, "grader": GRADER_VERSION, "held_out": True,
+                                    "arm": arm, "grader": GRADER_VERSION, "model_manifest": manifest, "held_out": True,
                                     "status": "read_error", "grade": "declined", "detail": "read_error",
                                     "attempts": 0, "repaired": False, "seconds": None,
                                 }
@@ -310,7 +311,7 @@ def run_public_eval(
                                 "question": q.text,
                                 "planner": planner.name,
                                 "arm": arm,
-                                "grader": GRADER_VERSION,
+                                "grader": GRADER_VERSION, "model_manifest": manifest,
                                 "held_out": True,
                                 "status": answer.status,
                                 "grade": grade,

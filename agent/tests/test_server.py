@@ -14,7 +14,7 @@ from .conftest import SHOP
 
 @pytest.fixture
 def client():
-    return TestClient(create_app(Session(BaselinePlanner())))
+    return TestClient(create_app(Session(BaselinePlanner())), base_url="http://localhost")
 
 
 @pytest.fixture
@@ -76,3 +76,25 @@ def test_investigate_endpoint(client, report_id):
     assert body["status"] == "completed"
     assert body["budget_max"] == 3 and 2 <= body["budget_used"] <= 3
     assert body["steps"][0]["trace"][0]["sql"].startswith("WITH")
+
+
+@pytest.mark.parametrize("headers", [
+    {"Host": "rebind.example"},
+    {"Origin": "https://foreign.example"},
+    {"Origin": "null"},
+    {"Origin": "http://localhost:9000"},
+    {"Sec-Fetch-Site": "cross-site"},
+])
+def test_local_browser_boundary_rejects_before_mutation(client, headers):
+    result = client.post("/api/reports", headers=headers, files={"file": ("sample.csv", SHOP)})
+    assert result.status_code == 403
+    assert client.get("/api/reports").json() == []
+
+
+def test_local_browser_boundary_allows_same_origin_and_no_cache(client):
+    result = client.post("/api/reports", headers={"Origin": "http://localhost"},
+                         files={"file": ("sample.csv", SHOP)})
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    assert result.headers["x-frame-options"] == "DENY"
+    assert client.get("/api/health", headers={"Host": "[::1]:8756"}).status_code == 200

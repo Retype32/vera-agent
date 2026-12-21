@@ -90,7 +90,7 @@ def test_synthetic_read_failure_counts_every_question(monkeypatch, tmp_path):
 def test_auto_eval_never_silently_benchmarks_baseline(monkeypatch, capsys, command):
     monkeypatch.setattr("vera.cli.choose_planner", lambda *args, **kwargs: BaselinePlanner())
     assert cli.main([command, "--planner", "auto"]) == 2
-    assert "no local Ollama backend" in capsys.readouterr().err
+    assert "exact local Ollama model is not available" in capsys.readouterr().err
 
 
 def test_extreme_checks_the_requested_metric_not_an_unrelated_column():

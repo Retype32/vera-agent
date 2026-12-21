@@ -24,6 +24,7 @@ from pathlib import Path
 from vera import audit as audits
 from vera import insights
 from vera.agent import Answer
+from vera.llm.ollama import ModelError
 from vera.report import Report
 from vera.session import Session, choose_planner
 
@@ -230,9 +231,19 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--limit", type=int, default=None, help="maximum questions to evaluate")
     pub.add_argument("--log", type=Path, default=None, help="write one JSONL record per question here")
     pub.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
+    matrix = commands.add_parser("eval-matrix", help="run matched baseline and local-model ablations")
+    matrix.add_argument("--model", required=True, help="exact installed Ollama model tag")
+    matrix.add_argument("--suite", choices=["synthetic", "held-out"], default="synthetic")
+    matrix.add_argument("--seed", type=int, default=7)
+    matrix.add_argument("--per-family", type=int, default=1)
+    matrix.add_argument("--limit", type=int, default=None, help="question cap for the held-out suite")
+    matrix.add_argument("--out-dir", type=Path, required=True)
+    metrics = commands.add_parser("metrics", help="summarize local content-free turn metrics")
+    metrics.add_argument("--log", type=Path, default=None)
     ret = commands.add_parser("eval-retrieval", help="benchmark lexical vs dense vs hybrid RRF retrieval")
     ret.add_argument("--embedder", choices=["hash", "ollama", "auto"], default="hash")
     ret.add_argument("--seed", type=int, default=7)
+    ret.add_argument("--log", type=Path, default=None, help="write one JSONL record per query and arm")
     ret.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
     args = parser.parse_args(argv)
 
@@ -259,16 +270,39 @@ def main(argv: list[str] | None = None) -> int:
             seeds = parse_seeds(args.seeds) if args.seeds else [args.seed]
             families = parse_families(args.families) if args.families else None
             planner = choose_planner(args.planner, model=args.model)
-            if args.planner == "auto" and planner.name == "baseline":
-                raise ValueError("Cannot benchmark auto: no local Ollama backend. Use --planner baseline explicitly.")
+            if args.planner in ("auto", "llm"):
+                from vera.evals.arms import extract_chat
+                chat = extract_chat(planner)
+                if chat is None or not chat.available():
+                    raise ValueError(
+                        f"Cannot benchmark {args.planner}: exact local Ollama model is not available. "
+                        "Use --planner baseline explicitly."
+                    )
             text = run_eval(planner, per_family=args.per_family, seeds=seeds, families=families,
                             log=args.log, arm=args.arm)
-        except ValueError as exc:
+        except (ValueError, ModelError) as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
         print(text)
         if args.out:
             args.out.write_text(text, encoding="utf-8")
+        return 0
+    if args.command == "eval-matrix":
+        from vera.evals.matrix import run_matrix
+        try:
+            print(run_matrix(args.out_dir, args.model, suite=args.suite, seed=args.seed,
+                             per_family=args.per_family, limit=args.limit))
+        except (ValueError, ModelError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return 0
+    if args.command == "metrics":
+        from vera.log import summarize_metrics
+        try:
+            print(json.dumps(summarize_metrics(args.log), indent=2))
+        except (ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         return 0
     if args.command == "eval-compare":
         from vera.evals.compare import compare_logs
@@ -281,11 +315,17 @@ def main(argv: list[str] | None = None) -> int:
         from vera.evals.public import run_public_eval
         try:
             planner = choose_planner(args.planner, model=args.model)
-            if args.planner == "auto" and planner.name == "baseline":
-                raise ValueError("Cannot benchmark auto: no local Ollama backend. Use --planner baseline explicitly.")
+            if args.planner in ("auto", "llm"):
+                from vera.evals.arms import extract_chat
+                chat = extract_chat(planner)
+                if chat is None or not chat.available():
+                    raise ValueError(
+                        f"Cannot benchmark {args.planner}: exact local Ollama model is not available. "
+                        "Use --planner baseline explicitly."
+                    )
             text = run_public_eval(planner, wtq_dir=args.wtq_dir, split=args.split,
                                    arm=args.arm, limit=args.limit, log=args.log)
-        except (ValueError, FileNotFoundError) as exc:
+        except (ValueError, ModelError, FileNotFoundError) as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
         print(text)
@@ -295,8 +335,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval-retrieval":
         from vera.evals.retrieval import run_retrieval_eval
         try:
-            text = run_retrieval_eval(embedder_mode=args.embedder, seed=args.seed)
-        except ValueError as exc:
+            text = run_retrieval_eval(embedder_mode=args.embedder, seed=args.seed, log=args.log)
+        except (ValueError, ModelError) as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
         print(text)

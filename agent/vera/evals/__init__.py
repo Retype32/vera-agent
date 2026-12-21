@@ -207,6 +207,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
         valid = ", ".join(arms.ARMS)
         raise ValueError(f"Unknown eval arm '{arm}'. Valid arms: {valid}.")
     chat = arms.extract_chat(planner)
+    manifest = arms.model_manifest(chat)
     if arm in ("direct-sql", "direct-answer") and chat is None:
         raise ValueError(f"Evaluation arm '{arm}' requires a language model planner (--planner llm or auto).")
 
@@ -274,6 +275,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                                         "variant": item.variant, "file": item.path.name,
                                         "tier": question.tier, "kind": question.kind, "question": question.text,
                                         "planner": planner.name, "arm": arm, "grader": GRADER_VERSION,
+                                        "model_manifest": manifest,
                                         "status": "read_error", "grade": "declined", "detail": "read_error",
                                         "attempts": 0, "repaired": False, "seconds": None,
                                     }
@@ -327,7 +329,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                                 "question": question.text,
                                 "planner": planner.name,
                                 "arm": arm,
-                                "grader": GRADER_VERSION,
+                                "grader": GRADER_VERSION, "model_manifest": manifest,
                                 "status": answer.status,
                                 "grade": grade,
                                 "detail": detail,

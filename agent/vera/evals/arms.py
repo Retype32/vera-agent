@@ -5,7 +5,7 @@ architecture against weaker baselines on synthetic and public test sets:
 
 * `direct-sql`: asks the local model to emit raw DuckDB SQL directly (no plan
   language, no Rust checker, no repair loop). Only read-only SELECT/WITH queries
-  are permitted against the disposable eval store.
+  are permitted against a single-table isolated in-memory copy, with external access disabled.
 * `direct-answer`: passes raw table rows (up to a cap) directly in the prompt and
   lets the model answer without writing a query or running code.
 
@@ -19,8 +19,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 from dataclasses import asdict, is_dataclass
 from typing import Any
+
+import duckdb
 
 from vera.agent import Answer, Attempt
 from vera.planner.llm import LLMPlanner, _calendar_context, card
@@ -29,6 +32,9 @@ from vera.store import Store, plain, quote
 
 ARMS = ("plan", "plan-no-repair", "direct-sql", "direct-answer")
 MAX_DIRECT_ROWS = 80
+MAX_SQL_INPUT_ROWS = 20_000
+MAX_SQL_OUTPUT_ROWS = 200
+SQL_TIMEOUT_SECONDS = 5.0
 
 _FORBIDDEN_SQL = re.compile(
     r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|COPY|PRAGMA|CALL|"
@@ -105,6 +111,27 @@ def extract_chat(planner: Any) -> Any | None:
     return None
 
 
+def model_manifest(chat: Any | None) -> dict[str, Any] | None:
+    """Capture the installed model identity and generation settings for reproducibility."""
+    if chat is None:
+        return None
+    get_info = getattr(chat, "model_info", None)
+    if get_info is None:
+        return None  # Test stand-ins do not claim a real model identity.
+    info = get_info()
+    if info is None:
+        raise ValueError("The exact local model could not be identified.")
+    return {
+        "name": info.get("name") or info.get("model"),
+        "digest": info.get("digest"),
+        "num_ctx": chat.num_ctx,
+        "num_predict": chat.num_predict,
+        "num_thread": chat.num_thread,
+        "temperature": 0,
+        "seed": 0,
+    }
+
+
 def _capture_stats(chat: Any) -> dict[str, Any] | None:
     last = getattr(chat, "last_stats", None)
     if is_dataclass(last) and not isinstance(last, type):
@@ -126,6 +153,51 @@ def _validate_read_only_sql(sql: str) -> str:
     if _FORBIDDEN_SQL.search(cleaned):
         raise ValueError("Mutating or administrative SQL keywords are not allowed.")
     return cleaned
+
+
+def _isolated_eval_query(store: Store, report: Report, sql: str) -> tuple[list[str], list[tuple]]:
+    """Run the intentionally weaker baseline against a bounded, single-table scratch database.
+
+    This is defence in depth for synthetic/public evaluations, not a general untrusted SQL sandbox.
+    Do not call it from an interactive path.
+    """
+    table = quote(report.table)
+    if report.rows > MAX_SQL_INPUT_ROWS:
+        raise ValueError(f"Direct SQL evaluation is limited to {MAX_SQL_INPUT_ROWS} input rows.")
+    _, schema = store.query(f"DESCRIBE {table}")
+    # Recreate actual storage types (including the store's DOUBLE fallback) without attaching any database.
+    allowed_types = {"BIGINT", "DECIMAL(18,4)", "DOUBLE", "DATE", "TIMESTAMP", "BOOLEAN", "VARCHAR"}
+    columns = []
+    for name, kind, *_ in schema:
+        if kind not in allowed_types:
+            raise ValueError("Unsupported evaluation column type.")
+        columns.append(f"{quote(name)} {kind}")
+    _, rows = store.query(f"SELECT * FROM {table} LIMIT {MAX_SQL_INPUT_ROWS + 1}")
+    if len(rows) > MAX_SQL_INPUT_ROWS:
+        raise ValueError("Direct SQL input exceeds the evaluation row budget.")
+    with duckdb.connect(":memory:", config={
+        "enable_external_access": "false",
+        "autoinstall_known_extensions": "false",
+        "autoload_known_extensions": "false",
+        "memory_limit": "128MB",
+        "threads": "1",
+        "max_temp_directory_size": "0B",
+    }) as isolated:
+        isolated.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+        if rows:
+            isolated.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' for _ in columns)})", rows)
+        statements = isolated.extract_statements(sql)
+        if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+            raise ValueError("Expected exactly one SELECT statement.")
+        timer = threading.Timer(SQL_TIMEOUT_SECONDS, isolated.interrupt)
+        timer.start()
+        try:
+            cursor = isolated.execute(sql)
+            names = [entry[0] for entry in cursor.description]
+            return names, cursor.fetchmany(MAX_SQL_OUTPUT_ROWS + 1)
+        finally:
+            timer.cancel()
+            timer.join()
 
 
 def ask_direct_sql(
@@ -183,7 +255,7 @@ def ask_direct_sql(
     sql = reply["sql"]
     try:
         safe_sql = _validate_read_only_sql(sql)
-        names, rows = store.query(safe_sql)
+        names, rows = _isolated_eval_query(store, report, safe_sql)
     except Exception as exc:  # noqa: BLE001 - benchmark records SQL failures as invalid attempts
         err = {"code": "sql_error", "message": str(exc)}
         return Answer(
@@ -193,7 +265,7 @@ def ask_direct_sql(
             "direct-sql",
             attempts=[Attempt("invalid", None, str(exc), errors=[err], raw=raw, stats=stats)],
         )
-    plain_rows = [[plain(v) for v in row] for row in rows[:200]]
+    plain_rows = [[plain(v) for v in row] for row in rows[:MAX_SQL_OUTPUT_ROWS]]
     columns = [{"name": n, "type": "text"} for n in names]
     text = (
         "; ".join(str(v) for v in plain_rows[0])
@@ -207,7 +279,7 @@ def ask_direct_sql(
         "direct-sql",
         columns=columns,
         rows=plain_rows,
-        truncated=len(rows) > 200,
+        truncated=len(rows) > MAX_SQL_OUTPUT_ROWS,
         attempts=[Attempt("sql", None, safe_sql, raw=raw, stats=stats)],
         trace=[
             {
@@ -218,7 +290,7 @@ def ask_direct_sql(
                 "columns": columns,
                 "rows": plain_rows[:50],
                 "row_count": len(plain_rows),
-                "truncated": len(rows) > 200,
+                "truncated": len(rows) > MAX_SQL_OUTPUT_ROWS,
             }
         ],
     )

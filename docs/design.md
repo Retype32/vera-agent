@@ -171,13 +171,21 @@ cannot emit a plan about a column that is not there.
   abstentions. Read failures remain in the denominator; comparative logs identify
   scorer version and question-set fingerprint. The historical metrics are preserved
   rather than silently mixed with the new scoring method. See [methodology](evaluation-methodology.md).
-* **Local conversation logging (`work/logs/conversations.jsonl`).** Every interactive turn
-  through `Session.ask` or `Memory.ask` appends one gitignored JSONL record containing the
-  report's schema metadata (never raw table rows), question, reply, checked plan,
-  parameterised SQL, every planner attempt (including raw model output, checker feedback
-  and Ollama token/timing stats) and turn latency. `vera eval` calls `Agent.ask` directly
-  so synthetic benchmarks never mix into real usage logs; `VERA_CONVERSATION_LOG` lets a
-  person redirect or disable (`off`) logging.
+* **Independent retrieval benchmark (retrieval-v2).** Build gold labels from synthetic workbook
+  family and cell membership, distinguish hit rate from recall, use the actual routing candidate budget,
+  and record seed, relevance-set fingerprint and per-query ranks. Report-level RRF gives each report
+  one vote per backend; retain the existing router until a neural embedding study and actual
+  routing/clarification evaluation support a change.
+* **Local security boundary.** Only plain HTTP loopback model origins are permitted, with redirects and
+  proxies disabled. Exact installed tags and model digests help reproduce ablations. The browser API
+  refuses nonlocal Host and cross-origin requests. The weak direct-SQL arm is benchmark-only and uses
+  a resource-bounded single-table copy, not the report store. These are defence-in-depth controls,
+  not a secure multitenant deployment or a guarantee of immunity to prompt injection.
+* **Metadata-only telemetry by default.** Each recorded `Session.ask` or `Memory.ask` turn appends
+  operational counters/timing to `work/logs/metrics.jsonl`. `vera metrics` aggregates status,
+  checker failures and latency. Full traces (`VERA_CONVERSATION_LOG=full` or custom path) can
+  contain sensitive content, so they are opt-in. `off` disables logging. Synthetic evals still
+  use separate logs; old full conversation log files are not automatically deleted.
 * **Conversational Analyst voice with grouped findings and thread-aware figure checking.**
   Query planning stays deterministic (`temperature = 0`, strict JSON schema), while report
   walkthroughs and conversational follow-ups (*"What do you see on this report?"*,
