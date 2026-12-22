@@ -40,6 +40,7 @@ from vera.coverage import (
     too_fine,
     with_names,
 )
+from vera.each_period import whole_for_each
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.llm.ollama import ModelError
@@ -265,6 +266,7 @@ class Agent:
         which = (rows_or_things(question, run.plan or {}, report) or mixed
                  or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
                  or (look_alike_columns(question, run.plan, report) if run.plan else None)
+                 or (whole_for_each(question, run.plan, report) if run.plan else None)
                  or nameless_winner(run.plan or {}, report, result.columns, result.rows))
         if which:
             return Answer("clarify", which, question, self.planner.name, plan=asked, attempts=attempts)

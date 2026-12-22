@@ -54,6 +54,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/links.py` | where the question's names are in the report, found before planning |
 | `agent/vera/join.py` | figures worked out in separate steps, written as one step |
 | `agent/vera/coverage.py` | the question's names and numbers must be in the plan |
+| `agent/vera/each_period.py` | "in any single week" is not the column for all weeks |
 | `agent/vera/totals.py` | totals among the rows, kept out of sums and rankings |
 | `connector/` | the tools for an assistant (MCP), a package of its own |
 | `scripts/` | the recorded demo, the folders that run without setup, fetching RealHiTBench |
