@@ -10,6 +10,7 @@ Kept apart from the protocol so that every rule can be tested by calling a metho
   not pick rows by number, group so finely that most groups are one row, or feel out a
   reference piece by piece. This lowers what leaves the computer; it does not make the
   report anonymous, since totals per group name the groups.
+- Rows that are totals of other rows are kept out of sums, as Vera does for its own answers.
 - Text from a report is cut short and stripped of control characters, and each reply says
   that it is data. That makes a planted instruction less likely to work, not impossible.
 - Every reply is written to a log on this computer before it is returned. So is a crash,
@@ -25,6 +26,7 @@ import re
 import threading
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,7 @@ from vera.engine import run_plan
 from vera.profile import Check
 from vera.report import LIMITS, Report, ingest
 from vera.store import Store, plain, quote
+from vera.totals import InnerTotal, inner_totals, keep_apart
 
 EXTENSIONS = {".xlsx", ".xlsm", ".xls", ".xlsb", ".ods", ".csv", ".tsv", ".txt"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -87,6 +90,7 @@ class Desk:
                           "Give it another name, such as connector.jsonl.")
         self.store = Store()
         self.reports: dict[str, Report] = {}
+        self.totals: dict[str, list[InnerTotal]] = {}
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------- tools --
@@ -184,8 +188,12 @@ class Desk:
                     "next": "Nothing was opened. Call open_report again with 'table' set to one of these numbers."}
         self.reports.pop(report.id, None)
         self.reports[report.id] = report
+        # Rows that are totals of other rows. Their labels are cells, so they are named only with leave.
+        self.totals[report.id] = [t if self.show_rows else replace(t, label="a total")
+                                  for t in inner_totals(self.store, report)]
         while len(self.reports) > MAX_OPEN:
             oldest = self.reports.pop(next(iter(self.reports)))
+            self.totals.pop(oldest.id, None)
             self.store.query(f"DROP TABLE IF EXISTS {quote(oldest.table)}")
         profile = report.profile
         columns = []
@@ -216,12 +224,16 @@ class Desk:
             raise Refused("The plan was not run. " + " ".join(f"{e['at']}: {e['message']}" for e in errors))
         if not self.show_rows:
             self._only_sums(report, checked["plan"]["steps"], checked["compiled"]["steps"])
-        run = run_plan(self.store, report, plan)
+        apart, left_out, mixed = keep_apart(self.store, report, self.totals[report.id], checked["plan"])
+        if mixed:
+            raise Refused(mixed)
+        run = run_plan(self.store, report, apart)
         result = run.result
         return {
             "report_id": report.id, "columns": [c["name"] for c in result.columns], "rows": result.rows[:MAX_ROWS],
             "complete": not result.truncated and len(result.rows) <= MAX_ROWS,
-            "plan_that_ran": run.plan, "warnings": [w["message"] for w in run.warnings],
+            "plan_that_ran": run.plan,
+            "warnings": [*(w["message"] for w in run.warnings), *([left_out] if left_out else [])],
         }
 
     def _only_sums(self, report: Report, steps: list[dict[str, Any]], compiled: list[dict[str, Any]]) -> None:

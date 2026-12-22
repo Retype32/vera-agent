@@ -234,3 +234,37 @@ def test_veras_own_explanations_are_not_cut_short(desk, folder):
     (folder / "twice.csv").write_text(ROWS + ROWS.splitlines()[7] + "\n", encoding="utf-8")
     findings = desk.audit_report(desk.open_report("twice.csv")["report_id"])["findings"]
     assert findings and not any(f["why"].endswith("…") for f in findings)
+
+
+# ------------------------------------------------- figures counted twice --
+
+@pytest.fixture
+def nation(folder):
+    """A table whose first row is the total of the others, as published tables print it."""
+    parts = [(120, 310), (240, 150), (75, 420), (330, 95)]
+    rows = [("Wholeland", sum(p[0] for p in parts), sum(p[1] for p in parts)),
+            *((f"{side}shire", *p) for side, p in zip(("North", "South", "East", "West"), parts, strict=True))]
+    (folder / "nation.csv").write_text(
+        "region,crates,pallets\n" + "".join(f"{r},{a},{b}\n" for r, a, b in rows), encoding="utf-8")
+
+
+def test_a_total_among_the_rows_is_not_added_to_its_parts(desk, nation):
+    reply = ask(desk, desk.open_report("nation.csv")["report_id"], {"measures": [total("crates", "c")]})
+    assert reply["rows"] == [[765]]
+    assert any("row 2" in w for w in reply["warnings"]) and "Wholeland" not in json.dumps(reply)
+
+
+def test_with_leave_the_total_left_out_is_named(folder, tmp_path, nation):
+    desk = Desk([folder], tmp_path / "log.jsonl", show_rows=True)
+    reply = ask(desk, desk.open_report("nation.csv")["report_id"], {"measures": [total("crates", "c")]})
+    assert reply["rows"] == [[765]] and any("Wholeland" in w for w in reply["warnings"])
+
+
+def test_totals_that_cannot_be_told_from_their_parts_are_asked_about(desk, folder):
+    # The same crates counted whole, by day shift and by night shift, each block under its own heading.
+    (folder / "shifts.csv").write_text(
+        "kind,crates,hours\nTotal,,\nPacked,900,41\nLoose,300,17\nDay,,\nPacked,500,28\nLoose,120,9\n"
+        "Night,,\nPacked,400,13\nLoose,180,8\n", encoding="utf-8")
+    packed = [{"col": "kind", "op": "eq", "value": "Packed"}]
+    with pytest.raises(Refused, match="totals of others"):
+        ask(desk, desk.open_report("shifts.csv")["report_id"], {"filter": packed, "measures": [total("crates", "c")]})

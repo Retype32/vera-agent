@@ -44,6 +44,9 @@ inside Vera, the assistant is told only that, and the reason is in the log.
 | `find_rows_adding_to` | Which one to four rows come to a figure, such as a shortfall |
 | `read_rows` | Whole rows by number. Offered only with `--show-rows` |
 
+Rows that are totals of other rows, such as a country above its regions, are left out of sums, and the reply says
+which. When they cannot be told apart, the plan is refused and the reason given.
+
 No tool takes SQL. All of them only read. Files outside the folders you name cannot be opened, not even through a
 link inside them, and the reply does not tell whether such a file exists. No network port is opened: the assistant
 starts the connector and talks to it over standard input and output.
