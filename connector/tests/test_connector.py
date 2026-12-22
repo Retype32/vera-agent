@@ -191,7 +191,7 @@ def test_reading_rows_is_offered_only_with_leave_and_no_tool_takes_sql_or_a_ques
 GUARD = """
 import sys
 def watch(event, args):
-    if event in ("socket.bind", "socket.connect", "socket.getaddrinfo"):
+    if event in ("socket.bind", "socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.gethostbyname"):
         print("NETWORK", event, args, file=sys.stderr)
         import os; os._exit(9)
 sys.addaudithook(watch)

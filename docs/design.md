@@ -268,6 +268,10 @@ cannot emit a plan about a column that is not there.
   computer; what a tool returns does. Apart, the promise holds for everyone who does not
   install it. It takes plans and no free text or SQL, returns no rows unless told to, and
   returns nothing it could not first write to its log.
+* **The connector declines groups that are mostly single rows.** Grouping by depot and day, with
+  every amount added up, is a list of rows by another name. The rule looks at the groups, not
+  the wording, so a table with one row per region and year is declined too unless rows are
+  allowed. On 412 plans for the made-up questions it declined none that ran before.
 * **The real-table benchmark is scored by value, without a judge model.** The dataset's own
   score uses a hosted model. Ours needs nothing but the files, is the same every time, and
   is stricter on extra rows. It is not comparable with published scores.
