@@ -22,6 +22,7 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights, links
+from vera.blocks import read_the_whole, told_apart, whole_blocks
 from vera.counting import rows_or_things
 from vera.coverage import (
     added_instead_of_compared,
@@ -244,9 +245,14 @@ class Agent:
                     run = run_plan(self.store, report, named)
             asked, kept_apart, mixed = run.plan, None, None
             if run.ok:
-                apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                blocks = whole_blocks(self.store, report)
+                whole, read_from = read_the_whole(blocks, run.plan)
+                named_so = told_apart(blocks, whole)
+                totals = [t for t in self._totals_in(report) if t.label not in named_so]
+                apart, kept_apart, mixed = keep_apart(self.store, report, totals, whole)
                 if not kept_apart and not mixed:
-                    apart, kept_apart = whole_among(self.store, report, run.plan)
+                    apart, kept_apart = whole_among(self.store, report, whole)
+                kept_apart = " ".join(filter(None, (read_from, kept_apart))) or None
                 if kept_apart:
                     run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
