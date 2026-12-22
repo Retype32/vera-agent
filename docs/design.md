@@ -14,11 +14,9 @@ checked by code first.
 
 ## Where it is going
 
-Vera is the MVP of a future RAG system. The access that system needs (company document
-stores and systems) is not granted yet. The MVP is built so that retrieval is added
-behind seams that already exist: a report library, a retriever interface with a keyword
-implementation, and citations on every answer. Retrieval decides which reports and
-passages to use; checked plans compute the figures, in the MVP and in the RAG alike.
+The engine is meant to be used from more than one place: its own page, a command line, and an
+assistant through the connector. Retrieval decides which report to use; checked plans
+compute the figures, whoever asks.
 
 ## Research questions
 
@@ -36,11 +34,11 @@ passages to use; checked plans compute the figures, in the MVP and in the RAG al
 The claim to test is that verification moves errors from "wrong" to "declined", and that
 this matters more for audit work than raw coverage does.
 
-## What exists (v0.3)
+## What exists
 
 | Stage | Where | State |
 |---|---|---|
-| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts; 10/10 on held-out domains |
+| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 144/144 on harder ones (deep, year and Greek headings, two tables on a sheet); 10/10 on held-out domains; 783 of 831 real published tables give a table |
 | Roles and relations | `agent/vera/profile.py` | built; finds `a = b − c`, `a = b + c`, sums of runs, equal columns |
 | Self-check | `profile.check_totals`, relations | built |
 | Remember confirmed readings | `profile.remember / recall` | built; matches by columns, tolerates a missing column |
@@ -56,6 +54,12 @@ this matters more for audit work than raw coverage does.
 | Categories | `agent/vera/categorize.py` | built; six of six made-up kinds placed right |
 | Manager's brief | `agent/vera/insights.py` | built: headline, breakdowns with A/B/C classes, trend, exceptions, checks, attention |
 | Memory & Hybrid RAG retrieval | `agent/vera/memory.py`, `retrieve.py` | built: single DuckDB file, SQL TF-IDF + Jaro-Winkler, `mem_embeddings` (`HashEmbedder` / `OllamaEmbedder`), RRF fusion; see [memory.md](memory.md) |
+| Two versions of a report | `agent/vera/compare.py` | built; 100/100 made-up pairs with planted edits; CLI, HTTP, page |
+| Rows or things | `agent/vera/counting.py` | built; asks back when a count could mean units |
+| Figures beside the right name | `answer.misplaced_figures` | built; a sieve for English word order |
+| Connector for assistants | `connector/` | built; five tools over MCP, separate package; see [connector.md](connector.md) |
+| Real tables, others' questions | `agent/vera/evals/hitbench.py` | built; RealHiTBench, fetched at run time |
+| Folders that run without setup | `scripts/package_*.py`, `release.yml` | built for Windows, macOS, Linux; each used unpacked in CI |
 | Docker quickstart | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | built: multi-stage image + loopback-bound Compose (`127.0.0.1:8756`) |
 | Made-up data, ablations & evals | `agent/vera/synth`, `agent/vera/evals/` | built: synthetic 600Q, ablation arms (`eval-compare`), 100Q held-out + WTQ (`eval-public`), retrieval R@k (`eval-retrieval`) |
 
@@ -231,10 +235,10 @@ cannot emit a plan about a column that is not there.
   Read as one row, the names repeated, and "total sales" answered with the first quarter
   alone. The row above or below the header is taken in only on evidence: it tells repeated
   names apart, or names columns the header leaves blank. The reading says when it did so.
-* **A sheet with two tables is refused, not half read.** Mixed tables gave wrong counts with
-  no warning. Refusing costs coverage: a footer of two or more key lines with numbers
-  ("Rows | 30", "Pages | 2") under a blank row can look like a small table and is refused
-  too. Reading each table separately is the next step.
+* **Each table on a sheet is a report of its own.** Mixed tables gave wrong counts with no
+  warning. Refusing them came first; now they are split where a blank band or a new header
+  marks the edge, and each has its own checks. Asked for "the" table of such a sheet, Vera
+  lists them and lets the person choose.
 * **A name two amounts share is asked about.** Picking the first one gives part of a total
   that looks like the whole. This moves answers from wrong to declined, on purpose.
 * **The checker looks for nonsense as well as mistakes.** A local model filtered to cancelled
@@ -245,23 +249,38 @@ cannot emit a plan about a column that is not there.
   (`agent/vera/restate.py`), never by the model, so a person can see "number of orders" when
   they meant units.
 
+* **Two versions are matched by a name, or not at all.** Rows matched by position, or by a key
+  that repeats, give a story that adds up and is false. A key is chosen by the code only
+  when it names every row once in both files and most rows find their partner; otherwise the
+  person is asked. The parts must add up exactly to the change in the total before anything
+  is shown.
+* **"How many gadgets?" is asked back when there are units.** This check is on the plan, so it
+  holds for the rules and the model alike. It costs a question to the person in cases
+  where the count of rows was meant.
+* **A figure must stand beside its own name.** `check_figures` asks whether a number exists;
+  `misplaced_figures` asks whose it is. It goes by English word order, so a sentence it
+  cannot follow may be sent back needlessly, which costs a retry and never a wrong figure.
+* **The plan format demands a column for every measure but a count.** On real tables a small
+  model left it out and repeated the mistake after being told. A constraint on the decoder
+  is worth more than a message. A forced choice of column could turn some declined answers
+  into wrong ones, which is why wrong answers on real tables are counted apart.
+* **The connector is a package of its own.** Vera's promise is that nothing leaves the
+  computer; what a tool returns does. Apart, the promise holds for everyone who does not
+  install it. It takes plans and no free text or SQL, returns no rows unless told to, and
+  returns nothing it could not first write to its log.
+* **The real-table benchmark is scored by value, without a judge model.** The dataset's own
+  score uses a hosted model. Ours needs nothing but the files, is the same every time, and
+  is stricter on extra rows. It is not comparable with published scores.
+
 ## Next steps, in order
 
-1. **Run the GPU ablations and neural-embedding evals.** On a PC with Ollama + GPU: re-run
-   `qwen3.5:4b` with the upgraded calendar/few-shot prompt, measure `--arm plan-no-repair`,
-   `direct-sql`, and `direct-answer` via `vera eval-compare`, run `vera eval-public --planner llm`,
-   and compare `HashEmbedder` against `ollama:nomic-embed-text` (`vera eval-retrieval --embedder ollama`).
-2. **CPU-only 8 GB timings.** Record latency and peak RAM on an 8 GB CPU-only machine
-   alongside DuckDB.
-3. **Complex layouts.** Reading each table of a sheet, headers of three rows, tables with no header,
-   PDF tables.
-4. **Model help in profiling.** Proposed column labels and synonyms, confirmed by a person.
-5. **Native Windows verification.** Exercise `setup.bat`, `run_vera.bat`, and the CI Windows
-   bundle on a Windows PC.
+1. **A larger real-table run on a GPU.** The model sample was taken on a CPU and is small.
+   `vera eval-tables --planner llm` over all questions, and the same for `direct-sql`.
+2. **Questions from people who have not seen Vera.** Three to five people, their own wording.
+3. **More real layouts.** Tables without a header, row headings on several levels, PDF.
+4. **Proposed labels.** A model may suggest what a column is called; a person confirms.
 
-## Windows
+## Windows, macOS, Linux
 
-`setup.bat` builds the core and the page if Rust and Node are present, creates a Python
-environment and installs the agent. `run_vera.bat` starts the page. The CI workflow also
-builds a Windows bundle (the core as `bin/vera-core.exe` and the built page) so that a PC
-needs only Python. None of this has been tried on a Windows PC yet.
+CI builds a folder for each system that carries its own Python, unpacks it elsewhere, starts
+it and asks it four questions. A tag puts the folders on a draft release. They are not signed.

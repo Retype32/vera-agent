@@ -1,4 +1,4 @@
-"""Exercise the actual extracted portable Windows distribution in a path with spaces."""
+"""Exercise the actual extracted portable distribution, on the system it is for, in a path with spaces."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import os
 import socket
 import subprocess
+import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -14,19 +16,33 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "release" / "vera-windows-x64.zip"
+
+
+def extract(base: Path) -> tuple[Path, Path]:
+    """Unpack the archive built for this system; return its folder and its Python."""
+    if sys.platform == "win32":
+        with zipfile.ZipFile(ROOT / "release" / "vera-windows-x64.zip") as archive:
+            refuse_private(archive.namelist())
+            archive.extractall(base)
+        return base / "vera-windows-x64", base / "vera-windows-x64" / "runtime" / "python.exe"
+    from package_unix import bundle_name
+
+    with tarfile.open(ROOT / "release" / f"{bundle_name()}.tar.gz") as archive:
+        refuse_private(archive.getnames())
+        archive.extractall(base, filter="tar")
+    return base / bundle_name(), base / bundle_name() / "runtime" / "bin" / "python3"
+
+
+def refuse_private(names: list[str]) -> None:
+    for name in names:
+        if any(part in {"work", ".git", ".env", ".venv", "node_modules"} for part in Path(name).parts):
+            raise AssertionError(f"Unexpected private/build directory: {name}")
 
 
 def check_runtime() -> None:
     with tempfile.TemporaryDirectory(prefix="Vera release smoke ") as tmp:
         base = Path(tmp)
-        with zipfile.ZipFile(ARCHIVE) as archive:
-            for name in archive.namelist():
-                parts = Path(name).parts
-                if any(part in {"work", ".git", ".env", ".venv", "node_modules"} for part in parts):
-                    raise AssertionError(f"Unexpected private/build directory: {name}")
-            archive.extractall(base)
-        run = base / "vera-windows-x64"
+        run, python = extract(base)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -51,10 +67,11 @@ def check_runtime() -> None:
             with opener.open(request, timeout=15) as response:
                 return response.read()
 
+        # The start script on macOS and Linux; on Windows it waits for a key, so Python is called directly.
+        command = [str(python), "-m", "vera.launcher"] if sys.platform == "win32" else [str(run / "run_vera.sh")]
         with (base / "server.log").open("w+", encoding="utf-8") as log:
             process = subprocess.Popen(
-                [str(run / "runtime" / "python.exe"), "-m", "vera.launcher",
-                 "--planner", "baseline", "--no-browser", "--port", str(port)],
+                [*command, "--planner", "baseline", "--no-browser", "--port", str(port)],
                 cwd=base, env=env, stdout=log, stderr=subprocess.STDOUT,
             )
             try:
@@ -82,7 +99,7 @@ def check_runtime() -> None:
                 findings = json.loads(get(f"/api/reports/{rid}/audit"))
                 assert any(f["rule"] == "duplicate_rows" and f["rows"] == [8, 9] for f in findings)
                 assert (run / "vera-demo.html").exists()
-                print("Extracted Windows bundle: real server, UI, demo answers, evidence and audit all passed.")
+                print("Extracted bundle: real server, UI, demo answers, evidence and audit all passed.")
             except Exception:
                 log.seek(0)
                 print(log.read())

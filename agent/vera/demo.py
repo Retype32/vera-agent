@@ -24,6 +24,12 @@ Cedar,2026-03-02,750.00,0.00,750.00
 Cedar,2026-03-03,500.00,5.00,495.00
 Cedar,2026-03-04,700.00,10.00,690.00
 """
+#: The same report once the double entry was taken out, and as it was sent again a week later:
+#: a late day for Birch, a corrected refund, and a day that is gone.
+DEMO_CLEANED = "".join(line for i, line in enumerate(DEMO_CSV.splitlines(keepends=True)) if i != 8)
+DEMO_LATER = (DEMO_CLEANED.replace("Alder,2026-03-02,900.00,20.00,880.00", "Alder,2026-03-02,900.00,120.00,780.00")
+              .replace("Cedar,2026-03-03,500.00,5.00,495.00\n", "")
+              + "Birch,2026-03-04,1000.00,30.00,970.00\n")
 DEMO_QUESTIONS = (
     "What is the total sales?",
     "Total net by store",

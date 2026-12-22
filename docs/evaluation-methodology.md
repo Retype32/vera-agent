@@ -16,7 +16,7 @@ semantic equivalence of the query plan. In particular, a key-only winning-group 
 answer does not independently score its optional supporting metric. Synthetic and
 bundled held-out data are reproducible but do not establish production accuracy.
 
-## Reproduced baseline (21 December 2026)
+## Reproduced baseline (22 December 2026)
 
 | Suite | Correct | Wrong | Declined | Read failures |
 |---|---:|---:|---:|---:|
@@ -65,5 +65,6 @@ an entity's amount with a different entity's amount. Result-row indices refer to
 query result, not original file rows. Aggregates have SQL provenance; raw-record
 queries expose original file-row references when available. The planner can still
 misunderstand the user's question, and free-form briefing, conversational replies and
-investigation summaries still use the weaker numeric membership screen. These paths
+investigation summaries still use weaker screens: each number must exist in the results, and
+must not stand beside the name of another row. These paths
 need further semantic grounding work before any broad hallucination-free guarantee.

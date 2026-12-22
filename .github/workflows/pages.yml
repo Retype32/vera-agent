@@ -1,0 +1,39 @@
+# The recorded demo as a web page. It runs only once GitHub Pages is on for this repository
+# (Settings, Pages, Source: GitHub Actions); until then the job is skipped.
+name: demo page
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  publish:
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record the demo with this version of Vera
+        run: |
+          (cd core && cargo build --release)
+          python -m pip install -e agent
+          mkdir site
+          python scripts/build_demo.py --out site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: page
+        uses: actions/deploy-pages@v4

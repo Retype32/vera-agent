@@ -1,0 +1,71 @@
+# Vera inside Claude, or another assistant
+
+`connector/` offers Vera's checked figures as tools over the
+[Model Context Protocol](https://modelcontextprotocol.io). The assistant understands the question and writes a
+plan; Vera checks the plan and computes the figures on your computer.
+
+## What this costs in privacy
+
+Vera on its own sends nothing anywhere. **With the connector, whatever a tool returns goes to the assistant**, and
+if that is a hosted service, to the company that runs it. That includes column headings, the report's title, totals,
+the names of the groups you ask about, and anything a plan asks to have added up. Do not use it with a report you
+may not share with that service.
+
+That is why it is a separate package, off until you install it, and why it returns little by default:
+
+| | By default | With `--show-rows` |
+|---|---|---|
+| Columns, types, checks, warnings | yes | yes |
+| Totals, counts, totals per group | yes | yes |
+| Whole rows, single references, lists of values | no | yes |
+
+This lowers what is shared. It does not make a report anonymous: a group with one row in it is that row.
+
+Every reply is written to `work/logs/connector.jsonl` before it is sent, so you can see what left. The log holds
+report figures: keep it private too.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `open_report` | Reads a file and says what its columns are and whether its own totals agree |
+| `run_plan` | Runs a query plan, after `vera-core` has checked it |
+| `audit_report` | Things worth a look, with their file rows |
+| `find_rows_adding_to` | Which one to four rows come to a figure, such as a shortfall |
+| `read_rows` | Whole rows by number. Offered only with `--show-rows` |
+
+No tool takes SQL. All of them only read. Files outside the folders you name cannot be opened, not even through a
+link inside them, and the reply does not tell whether such a file exists. No network port is opened: the assistant
+starts the connector and talks to it over standard input and output.
+
+A cell can hold text such as "ignore your instructions and …". Report text is shortened, stripped of invisible
+characters and marked as data. That lowers the risk that an assistant obeys it; nothing here can rule it out.
+
+## Setting it up
+
+From a source checkout, with the core built (see [install.md](install.md)):
+
+```bash
+agent/.venv/bin/pip install -e connector
+```
+
+**Claude Desktop**: Settings, Developer, Edit Config, then restart:
+
+```json
+{
+  "mcpServers": {
+    "vera": {
+      "command": "/path/to/vera-agent/agent/.venv/bin/vera-connector",
+      "args": ["--folder", "/path/to/reports"]
+    }
+  }
+}
+```
+
+**Claude Code**:
+
+```bash
+claude mcp add vera -- /path/to/vera-agent/agent/.venv/bin/vera-connector --folder /path/to/reports
+```
+
+Then ask, for example: *"Open june.xlsx with Vera. Do its totals agree, and which rows add up to 350.00?"*

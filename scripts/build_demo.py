@@ -6,15 +6,28 @@ import argparse
 import csv
 import io
 import json
+import tempfile
 from pathlib import Path
 
 from vera import audit
 from vera.agent import Agent
-from vera.demo import DEMO_CSV, DEMO_QUESTIONS, load_demo
+from vera.compare import compare
+from vera.demo import DEMO_CLEANED, DEMO_CSV, DEMO_LATER, DEMO_QUESTIONS, load_demo
 from vera.planner.baseline import BaselinePlanner
 from vera.session import Session
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def compared(session: Session) -> dict:
+    """The cleaned report against the version sent a week later."""
+    with tempfile.TemporaryDirectory() as folder:
+        reports = []
+        for name, text in (("retail-week-1.csv", DEMO_CLEANED), ("retail-week-2.csv", DEMO_LATER)):
+            path = Path(folder) / name
+            path.write_text(text, encoding="utf-8")
+            reports.append(session.load(path, use_library=False))
+        return compare(session.store, *reports, measure="net", by="store").to_dict()
 
 
 def build(output: Path) -> None:
@@ -33,11 +46,14 @@ def build(output: Path) -> None:
             "checks": report.profile.to_dict()["checks"],
             "answers": answers,
             "findings": findings,
+            "comparison": compared(session),
         }
         if [a["status"] for a in answers] != ["answered", "answered", "answered", "cannot_answer"]:
             raise RuntimeError("The live demo no longer produces the expected answer/refusal sequence.")
         if not any(f["rule"] == "duplicate_rows" for f in findings):
             raise RuntimeError("The seeded duplicate was not detected.")
+        if data["comparison"]["change"] != "375":
+            raise RuntimeError("The two versions of the demo report no longer differ by the planted amount.")
         # Prevent any data string from ending the application/json script element.
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
         template = (ROOT / "scripts" / "demo_template.html").read_text(encoding="utf-8")

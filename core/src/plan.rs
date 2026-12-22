@@ -1126,6 +1126,22 @@ pub fn json_schema(schema: &Schema, limits: &Limits) -> Value {
             "additionalProperties": false
         }));
     }
+    // Only a count can do without a column. A small model left the column out of sums when the
+    // schema let it, and left it out again when told, so the decoder does not let it.
+    let measure = |functions: &[&str], needs_column: bool| {
+        json!({
+            "type": "object",
+            "properties": {
+                "fn": {"enum": functions},
+                "col": {"enum": all},
+                "abs": {"type": "boolean"},
+                "filter": {"type": "array", "items": pred},
+                "as": name
+            },
+            "required": if needs_column { vec!["fn", "col", "as"] } else { vec!["fn", "as"] },
+            "additionalProperties": false
+        })
+    };
     let operand = json!({"anyOf": [{"type": "string"}, {"type": "number"}]});
     json!({
         "type": "object",
@@ -1141,18 +1157,7 @@ pub fn json_schema(schema: &Schema, limits: &Limits) -> Value {
                         "from": {"type": "string"},
                         "filter": {"type": "array", "items": pred},
                         "group_by": {"type": "array", "items": {"anyOf": group_options}},
-                        "measures": {"type": "array", "items": {
-                            "type": "object",
-                            "properties": {
-                                "fn": {"enum": ["sum", "avg", "min", "max", "count", "count_distinct", "median"]},
-                                "col": {"enum": all},
-                                "abs": {"type": "boolean"},
-                                "filter": {"type": "array", "items": pred},
-                                "as": name
-                            },
-                            "required": ["fn", "as"],
-                            "additionalProperties": false
-                        }},
+                        "measures": {"type": "array", "items": {"anyOf": [measure(&["sum", "avg", "min", "max", "count_distinct", "median"], true), measure(&["count"], false)]}},
                         "select": {"type": "array", "items": {"type": "string"}},
                         "compute": {"type": "array", "items": {
                             "type": "object",
@@ -1409,8 +1414,14 @@ mod tests {
     #[test]
     fn the_json_schema_lists_the_reports_columns() {
         let s = json_schema(&schema(), &Limits::default());
-        let cols = &s["properties"]["steps"]["items"]["properties"]["measures"]["items"]["properties"]["col"]["enum"];
+        let kinds = &s["properties"]["steps"]["items"]["properties"]["measures"]["items"]["anyOf"];
+        let cols = &kinds[0]["properties"]["col"]["enum"];
         assert!(cols.as_array().unwrap().contains(&json!("counted")));
         assert!(!cols.as_array().unwrap().contains(&json!("_row")));
+        // Only a count may leave its column out.
+        assert_eq!(kinds[0]["required"], json!(["fn", "col", "as"]));
+        assert!(kinds[0]["properties"]["fn"]["enum"].as_array().unwrap().contains(&json!("sum")));
+        assert_eq!(kinds[1]["properties"]["fn"]["enum"], json!(["count"]));
+        assert_eq!(kinds[1]["required"], json!(["fn", "as"]));
     }
 }
