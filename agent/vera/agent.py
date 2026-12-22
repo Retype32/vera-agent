@@ -42,6 +42,7 @@ from vera.coverage import (
 )
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
+from vera.levels import cross_totals, one_level
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -136,11 +137,17 @@ class Agent:
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
         self._totals_cache: dict[str, list[InnerTotal]] = {}
+        self._levels_cache: dict[str, dict[int, InnerTotal]] = {}
 
     def _totals_in(self, report: Report) -> list[InnerTotal]:
         if report.id not in self._totals_cache:
             self._totals_cache[report.id] = inner_totals(self.store, report)
         return self._totals_cache[report.id]
+
+    def _levels_in(self, report: Report) -> dict[int, InnerTotal]:
+        if report.id not in self._levels_cache:
+            self._levels_cache[report.id] = cross_totals(self.store, report)
+        return self._levels_cache[report.id]
 
     def _findings_for(self, report: Report) -> list[audits.Finding]:
         if report.id not in self._findings_cache:
@@ -247,6 +254,9 @@ class Agent:
                 apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
                 if not kept_apart and not mixed:
                     apart, kept_apart = whole_among(self.store, report, run.plan)
+                if not mixed:
+                    apart, once = one_level(self.store, report, self._levels_in(report), apart)
+                    kept_apart = " ".join(filter(None, (kept_apart, once))) or None
                 if kept_apart:
                     run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,

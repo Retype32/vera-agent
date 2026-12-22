@@ -6,6 +6,7 @@ import pytest
 
 from vera import synth
 from vera.agent import Agent
+from vera.levels import cross_totals
 from vera.planner.base import Proposal
 from vera.planner.scripted import ScriptedPlanner
 from vera.report import ingest
@@ -62,3 +63,42 @@ def _of(fn, column, name="n"):
 def test_a_small_figure_off_by_rounding_does_not_hide_a_total(read):
     found = {t.row: t.parts for t in inner_totals(*read(AGES))}
     assert found == {3: [4, 5], 8: [9, 12, 13], 9: [10, 11], 14: [15, 18, 19], 15: [16, 17]}
+
+
+def test_a_group_repeated_for_each_sex_is_read_once(ask):
+    band = [{"col": "age_and_group", "op": "eq", "value": "18 to 44 years"}]
+    answer = ask(AGES, "Total swimmers taking lessons aged 18 to 44 years?", filter=band, measures=_of("sum", "lessons"))
+    assert answer.rows == [[2105]]
+    assert any("18 to 44 years (row 6)" in note for note in answer.notes)
+
+
+def test_all_age_bands_together_count_nobody_twice(ask):
+    answer = ask(AGES, "Total swimmers in races across all age bands?", measures=_of("sum", "races"))
+    assert answer.rows == [[340 + 271 + 391 + 208]]
+
+
+def test_a_ranking_of_age_bands_gives_the_figure_of_the_whole(ask):
+    answer = ask(AGES, "Which age band has most swimmers taking lessons?", group_by=["age_and_group"],
+                 measures=_of("sum", "lessons"), order_by=[{"by": "n", "dir": "desc"}], limit=1)
+    assert answer.rows == [["18 to 44 years", 2105]]
+
+
+def test_one_sex_alone_is_left_as_it_is(ask):
+    rows = [{"col": "_row", "op": "ge", "value": 14}, {"col": "age_and_group", "op": "eq", "value": "18 to 44 years"}]
+    assert ask(AGES, "Total women aged 18 to 44 years?", filter=rows, measures=_of("sum", "lessons")).rows == [[934]]
+
+
+def test_the_same_names_in_unrelated_blocks_are_not_taken_for_a_whole(ask):
+    text = ("Shift,Item,Boxes,Hours\nEarly,Pears,410,33\nEarly,Plums,265,47\nEarly,Figs,184,29\n"
+            "Late,Pears,230,21\nLate,Plums,340,52\nLate,Figs,121,38\nNight,Pears,150,64\nNight,Plums,95,22\n"
+            "Night,Figs,77,31\n")
+    pears = [{"col": "item", "op": "eq", "value": "Pears"}]
+    assert ask(text, "Total boxes of Pears?", filter=pears, measures=_of("sum", "boxes")).rows == [[790]]
+
+
+def test_no_level_is_seen_in_ordinary_reports(tmp_path):
+    store = Store()
+    for family in synth.FAMILIES:
+        for seed in range(3):
+            path = synth.write(synth.make(family, seed), "plain", tmp_path, f"{family}{seed}").path
+            assert cross_totals(store, ingest(store, path, use_library=False)) == {}
