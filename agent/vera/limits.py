@@ -43,3 +43,35 @@ def more_than_all(plan: dict[str, Any], report: Report, store: Store) -> dict[st
                     f"{max(printed):,f}. They overlap, so some are counted twice. Choose the one row that fits the "
                     "question, or reply cannot_answer if no row does.")}
     return None
+
+
+def overlapping(plan: dict[str, Any], report: Report, store: Store) -> str | None:
+    """What to ask back when all rows are added up and the report's own total says that they overlap.
+
+    A person who takes two courses stands in two rows and once in the total. Then the rows come to
+    more than the total in every column. A total that is merely printed wrong is off in one or two.
+    """
+    for step in plan["steps"]:
+        sums = [m for m in step.get("measures") or [] if m["fn"] == "sum" and not m.get("filter")]
+        if step.get("from") or step.get("group_by") or not sums:
+            continue
+        chosen = set(_selected(store, report, step))
+        for total in report.layout["totals"]:
+            first, last = total["covers"] or (0, 10 ** 9)
+            columns = [c for c in report.profile.columns if c.name in total["values"] and c.role == "measure"
+                       and c.type in ("int", "decimal") and not _RATE.search(f"{c.header} {c.name}")]
+            if len(columns) < 3 or len(chosen) < 2 or not all(first <= n <= last for n in chosen):
+                continue
+            names = ", ".join(quote(c.name) for c in columns)
+            _, rows = store.query(f"SELECT _row, {names} FROM {quote(report.table)}")
+            if {r[0] for r in rows if first <= r[0] <= last} != chosen:
+                continue
+            added = {c.name: sum((Decimal(str(plain(r[i]))) for r in rows if r[0] in chosen and r[i] is not None),
+                                 Decimal(0)) for i, c in enumerate(columns, start=1)}
+            printed = {c.name: Decimal(total["values"][c.name]) for c in columns}
+            asked = next((m["col"] for m in sums if m["col"] in added), None)
+            if asked and all(0 < printed[n] * ROOM < added[n] for n in added):
+                return (f"The rows add up to {added[asked]:,f}, but \"{total['label']}\" (row {total['row']}) prints "
+                        f"{printed[asked]:,f}, and it is lower in every column. So the rows overlap and the same thing "
+                        "is counted in several of them. Do you mean the printed total, or one of the rows?")
+    return None

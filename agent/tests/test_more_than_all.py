@@ -56,3 +56,21 @@ def test_a_total_that_covers_part_of_the_table_sets_no_limit(ask):
     plan = {"filter": [{"col": "shop", "op": "eq", "value": "West"}],
             "measures": [{"fn": "sum", "col": "paid", "as": "n"}]}
     assert ask(text, "Total paid in West?", plan).rows == [[772]]
+
+
+#: A person may take several courses, and the total counts each person once.
+COURSES = """Course,Town,Coast,Hills
+Welding,310,122,97
+Baking,275,140,88
+Sewing,198,76,64
+All visitors total,560,231,170
+"""
+
+
+def test_rows_that_overlap_in_every_column_are_not_added_up(ask):
+    plan = {"measures": [{"fn": "sum", "col": "coast", "as": "n"}]}
+    answer = ask(COURSES, "How many visitors on the coast?", plan)
+    assert answer.status == "clarify" and "338" in answer.text and "231" in answer.text
+    # One column that is off may be a wrong total. That is said beside the answer.
+    one = COURSES.replace("560,231,170", "783,231,249")
+    assert ask(one, "How many visitors on the coast?", plan).rows == [[338]]

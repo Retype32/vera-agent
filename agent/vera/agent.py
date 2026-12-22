@@ -45,7 +45,7 @@ from vera.cuts import Cut, cuts, one_cut
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.levels import cross_totals, one_level
-from vera.limits import more_than_all
+from vera.limits import more_than_all, overlapping
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -295,6 +295,7 @@ class Agent:
         result = run.result
         assert result is not None
         which = (rows_or_things(question, run.plan or {}, report) or mixed
+                 or (overlapping(run.plan, report, self.store) if run.plan else None)
                  or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
                  or (look_alike_columns(question, run.plan, report) if run.plan else None)
                  or nameless_winner(run.plan or {}, report, result.columns, result.rows))
