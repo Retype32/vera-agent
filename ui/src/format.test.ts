@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isAmount, plural, show } from "./format";
+import { fileColumns, holds, isAmount, plannerWords, plural, show, verdict, withHeaders } from "./format";
+import type { Check, ColumnProfile, Report } from "./types";
 
 describe("show", () => {
   it("writes amounts with separators and two decimals", () => {
@@ -36,5 +37,51 @@ describe("helpers", () => {
   it("counts in words", () => {
     expect(plural(1, "row")).toBe("1 row");
     expect(plural(1200, "row")).toBe("1,200 rows");
+  });
+});
+
+const check = (kind: Check["kind"], ok = true): Check => ({ kind, ok, subject: "", detail: "" });
+
+describe("verdict", () => {
+  it("does not claim printed totals that the report does not have", () => {
+    const text = verdict([check("relation")]);
+    expect(text).toContain("The check passes: the columns agree with each other.");
+    expect(text).toContain("prints no totals");
+  });
+
+  it("says what totals prove, and counts failures", () => {
+    expect(verdict([check("grand_total"), check("relation")])).toMatch(/^All 2 checks pass: .*totals the report prints, and/);
+    expect(verdict([check("subtotal"), check("grand_total", false)])).toMatch(/^1 of 2 checks failed/);
+  });
+});
+
+const column = (name: string, header: string, role: ColumnProfile["role"], type: ColumnProfile["type"]) =>
+  ({ name, header, label: header, role, type }) as ColumnProfile;
+const columns = [
+  column("eur_5", "EUR 5", "measure", "int"),
+  column("eur_50", "EUR 50", "measure", "decimal"),
+  column("shop", "Shop", "dimension", "text"),
+];
+const report = { profile: { columns } } as Report;
+
+describe("words for a reader of the report", () => {
+  it("writes column names as the report does", () => {
+    expect(withHeaders("counted = eur_50 + eur_5", columns)).toBe("counted = EUR 50 + EUR 5");
+  });
+
+  it("gives rows from the file their types", () => {
+    expect(fileColumns(report, ["_row", "eur_50"])).toEqual([
+      { name: "_row" },
+      { name: "eur_50", type: "decimal", role: "measure", label: "EUR 50" },
+    ]);
+  });
+
+  it("lists what a report holds", () => {
+    expect(holds(report)).toBe("amounts: EUR 5, EUR 50 · groups: Shop");
+  });
+
+  it("names the planner in words", () => {
+    expect(plannerWords("baseline")).toBe("rules, no language model");
+    expect(plannerWords("auto:llm:qwen3.5:4b")).toBe("rules first, then a local model (qwen3.5:4b)");
   });
 });

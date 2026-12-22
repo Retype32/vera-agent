@@ -1,0 +1,38 @@
+[project]
+name = "vera-connector"
+version = "0.1.0"
+description = "Vera's checked figures as tools for an assistant (Model Context Protocol)"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.4,<3",
+    "vera",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+vera-connector = "vera_connector.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["vera_connector*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["vera", "vera_connector"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

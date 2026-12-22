@@ -95,7 +95,7 @@ class Categories:
 
 
 def words(text: str) -> set[str]:
-    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if w}
+    return {w for w in re.split(r"[\W_]+", text.lower()) if w}
 
 
 def _places(text: str | None) -> int | None:

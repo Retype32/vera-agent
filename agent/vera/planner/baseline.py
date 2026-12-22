@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from vera.counting import quantities
 from vera.planner.base import Proposal, Turn
 from vera.profile import ColumnProfile
 from vera.report import Report
@@ -98,8 +99,11 @@ def _number(text: str) -> float | int:
 
 def _phrases(column: ColumnProfile) -> list[str]:
     raw = [column.name.replace("_", " "), column.header, column.label, *column.synonyms]
-    cleaned = {re.sub(r"[^a-z0-9 ]+", " ", p.lower()).strip() for p in raw if p}
-    return sorted((re.sub(r"\s+", " ", p) for p in cleaned if len(p) >= 2), key=len, reverse=True)
+    cleaned = {re.sub(r"[\W_]+", " ", p.lower()).strip() for p in raw if p}
+    phrases = {re.sub(r"\s+", " ", p) for p in cleaned if len(p) >= 2}
+    if "_" in column.name:
+        phrases.add(column.name)  # as Vera writes it when two columns share a header: "sales_2"
+    return sorted(phrases, key=len, reverse=True)
 
 
 class _Reading:
@@ -132,17 +136,28 @@ class _Reading:
                     continue
                 values.append((text, column, value))
         for text, column, value in sorted(values, key=lambda v: -len(v[0])):
-            for match in re.finditer(rf"(?<![a-z0-9]){re.escape(text)}(?![a-z0-9])", self.q):
+            # "Lamps" is the value "Lamp"; a longer value of that very name was tried before it.
+            plural = "(?:e?s)?" if len(text) > 2 and text.isalpha() else ""
+            for match in re.finditer(rf"(?<!\w){re.escape(text)}{plural}(?!\w)", self.q):
                 if self.free(*match.span()):
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column, value))
         named = [(phrase, column) for column in columns for phrase in _phrases(column)]
         for phrase, column in sorted(named, key=lambda p: -len(p[0])):
-            for match in re.finditer(rf"(?<![a-z0-9]){re.escape(phrase)}(?:e?s)?(?![a-z0-9])", self.q):
+            for match in re.finditer(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", self.q):
                 if self.free(*match.span()):
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column))
         self.mentions.sort(key=lambda m: m.start)
+        #: Amounts that a word in the question could equally well mean, if any.
+        self.rivals = next((found for m in self.mentions if m.value is None
+                            if len(found := self.sharing(self.q[m.start:m.end], whole=True)) > 1), [])
+
+    def sharing(self, phrase: str, whole: bool = False) -> list[ColumnProfile]:
+        """The amounts called `phrase`; unless `whole`, also those whose name ends in it ("sales" in "Q1 Sales")."""
+        wanted = {phrase, phrase.removesuffix("s"), phrase.removesuffix("es"), phrase + "s"}
+        return [c for c in self.report.profile.columns if c.role == "measure"
+                and any(p in wanted or (not whole and p.rsplit(" ", 1)[-1] in wanted) for p in _phrases(c))]
 
     def measures(self) -> list[_Mention]:
         return [m for m in self.mentions if m.value is None and m.column.role == "measure"]
@@ -166,7 +181,8 @@ class _Reading:
 
 
 def _alias(prefix: str, name: str) -> str:
-    return f"{prefix}_{name}"[:40].rstrip("_")
+    """A short name for a result. A long one keeps its end: joined headings differ there."""
+    return f"{prefix}_{name[-(39 - len(prefix)):].strip('_')}"
 
 
 class BaselinePlanner:
@@ -206,6 +222,8 @@ class BaselinePlanner:
                     y, m, d = (int(match.group(i)) for i in order)
                     dates.append((match.start(), f"{y:04d}-{m:02d}-{d:02d}"))
         r.find_columns()
+        if r.rivals:
+            return self._which_of(r.rivals)
 
         for op, match in comparisons:
             column = r.nearest_measure(match.start())
@@ -294,7 +312,7 @@ class BaselinePlanner:
                     or column.name in filtered_cols:
                 continue
             neg_follow = re.match(
-                r"\s+(?:is\s+)?(?:not\s+|!=\s*|<> ?)(?:called\s+|named\s+)?([a-z0-9][\w\-]*)",
+                r"\s+(?:is\s+)?(?:not\s+|!=\s*|<> ?)(?:called\s+|named\s+)?([^\W_][\w\-]*)",
                 q[mention.end:],
             )
             if neg_follow and neg_follow.group(1) not in _STOP:
@@ -307,7 +325,7 @@ class BaselinePlanner:
                                       "value": int(word) if column.type == "int" and word.isdigit() else word})
                     filtered_cols.add(column.name)
                     continue
-            following = re.match(r"\s+(?:is |= ?|of |called |named )?([a-z0-9][\w\-]*)", q[mention.end:])
+            following = re.match(r"\s+(?:is |= ?|of |called |named )?([^\W_][\w\-]*)", q[mention.end:])
             if not following or following.group(1) in _STOP:
                 continue
             start = mention.end + following.start(1)
@@ -360,6 +378,11 @@ class BaselinePlanner:
         measure = targets[0] if targets else (
             r.measures()[0].column if r.measures() else r.sole_measure())
 
+        # "how many units": the units added up, not the rows that have some.
+        if intent == "count" and (asked := re.search(r"\b(?:how many|number of)\s+(?:the\s+)?", q)) \
+                and any(m.start == asked.end() and m.column in quantities(report) for m in target_mentions):
+            intent = "sum"
+
         # "how many stores": count the different values of a column that is not an amount.
         counted: ColumnProfile | None = None
         if intent == "count":
@@ -373,11 +396,15 @@ class BaselinePlanner:
 
         # Anything left unexplained means the question was not understood: say so, do not guess.
         own = {profile.row_label.lower(), profile.row_label.lower() + "s"} | set(profile.row_label.lower().split())
-        for word in re.finditer(r"[a-z0-9][a-z0-9'\-]*", q):
+        for word in re.finditer(r"[^\W_][\w'\-]*", q):
             token = word.group(0)
             if r.free(*word.span()) and token not in _STOP and token not in own \
                     and token.rstrip("s") not in own:
-                return Proposal("cannot_answer", message=f"I did not understand \"{token}\" in that question. "
+                rivals = r.sharing(token)
+                if len(rivals) > 1:
+                    return self._which_of(rivals)
+                return Proposal("cannot_answer", message=f"I do not know \"{r.typed[slice(*word.span())]}\": it is not "
+                                "a column or a value I recognise in this report. "
                                 + self._beyond())
 
         step: dict[str, Any] = {"id": "answer"}
@@ -408,7 +435,10 @@ class BaselinePlanner:
                     if (fn, m.column.name) not in seen_specs:
                         seen_specs.add((fn, m.column.name))
                         prefix = {"sum": "total", "avg": "average", "median": "median"}[fn]
-                        measure_specs.append({"fn": fn, "col": m.column.name, "as": _alias(prefix, m.column.name)})
+                        alias = _alias(prefix, m.column.name)
+                        if any(spec["as"] == alias for spec in measure_specs):
+                            alias = f"{alias[:37]}_{len(measure_specs) + 1}"
+                        measure_specs.append({"fn": fn, "col": m.column.name, "as": alias})
 
         if groups:
             step["group_by"] = groups
@@ -480,6 +510,14 @@ class BaselinePlanner:
         return ("Without a language model I understand "
                 "totals, averages, counts, rankings, groups (\"by …\") and limits (\"over 100\") "
                 "phrased with the report's own column names and values.")
+
+    @staticmethod
+    def _which_of(columns: list[ColumnProfile]) -> Proposal:
+        """More than one amount goes by the name used: ask, since picking one would look like the whole."""
+        labels = [c.label or c.name for c in columns]
+        names = [c.name if labels.count(label) > 1 else label for c, label in zip(columns, labels, strict=True)]
+        return Proposal("clarify", message="Several columns go by that name. Which do you mean: "
+                        + ", ".join(names[:12]) + "?")
 
     @staticmethod
     def _which_figure(report: Report) -> Proposal:

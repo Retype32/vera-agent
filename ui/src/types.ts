@@ -52,7 +52,7 @@ export interface Profile {
 }
 
 export interface Layout {
-  source: { file: string; format: string; sheet: string | null; rows: number; cols: number };
+  source: { file: string; format: string; sheet: string | null; table?: number; rows: number; cols: number };
   title: string | null;
   metadata: { key: string; value: string; row: number }[];
   header_row: number;
@@ -115,6 +115,8 @@ export interface Answer {
   attempts: Attempt[];
   notes: string[];
   claims?: CellClaim[];
+  /** What was computed, in words, so that a misread question can be seen. */
+  read_as?: string;
 }
 
 export interface Finding {
@@ -244,3 +246,32 @@ export interface CaseFile {
   seconds: number;
 }
 
+
+export type ChangeKind = "new" | "missing" | "changed" | "moved";
+
+export interface Change {
+  kind: ChangeKind;
+  key: Cell[];
+  before: string | null;
+  after: string | null;
+  effect: string;
+  before_row: number | null;
+  after_row: number | null;
+  other: [string, Cell, Cell][];
+}
+
+export interface Comparison {
+  before: string;
+  after: string;
+  measure: string;
+  key: string[];
+  total_before: string;
+  total_after: string;
+  change: string;
+  parts: Record<ChangeKind, { rows: number; effect: string }>;
+  unchanged: number;
+  changes: Change[];
+  by: string | null;
+  groups: Cell[][];
+  notes: string[];
+}

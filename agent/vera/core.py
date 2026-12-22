@@ -9,34 +9,61 @@ from typing import Any
 
 from vera.paths import core_binary
 
+#: Seconds one call may take. Reading the largest file the page accepts takes a few; a call
+#: that runs this long will not come back, and whoever asked is waiting.
+TIME_LIMIT = 120
+
 
 class CoreError(RuntimeError):
     """The core could not serve the request at all (a missing file, an unreadable workbook)."""
 
 
+class SeveralTables(CoreError):
+    """The sheet holds more than one table, so one of them has to be chosen.
+
+    `tables` lists them in reading order, each with its number, title, header row, count
+    of rows and column headings.
+    """
+
+    def __init__(self, message: str, tables: list[dict[str, Any]]) -> None:
+        super().__init__(message)
+        self.tables = tables
+
+
 def _run(args: list[str], payload: dict | None = None) -> dict[str, Any]:
-    result = subprocess.run(
-        [str(core_binary()), *args],
-        input=json.dumps(payload) if payload is not None else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [str(core_binary()), *args],
+            input=json.dumps(payload) if payload is not None else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=TIME_LIMIT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CoreError(f"this took longer than {TIME_LIMIT} seconds, so it was stopped") from exc
     try:
         reply = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         raise CoreError(f"the core gave no answer ({result.stderr.strip() or exc})") from exc
     if result.returncode != 0:
+        if reply.get("tables"):
+            raise SeveralTables(reply["error"], reply["tables"])
         raise CoreError(reply.get("error", "the core failed"))
     return reply
 
 
-def layout(file: Path, out_csv: Path, sheet: str | None = None) -> dict[str, Any]:
-    """Find the table in a report file; its data rows are written to `out_csv`."""
+def layout(file: Path, out_csv: Path, sheet: str | None = None, table: int | None = None) -> dict[str, Any]:
+    """Find the table in a report file; its data rows are written to `out_csv`.
+
+    A sheet that holds several tables raises `SeveralTables` until `table` says which one.
+    """
     args = ["layout", str(file), "--out", str(out_csv)]
     if sheet:
         args += ["--sheet", sheet]
+    if table:
+        args += ["--table", str(table)]
     return _run(args)
 
 

@@ -6,6 +6,11 @@ table; a title and key lines above the table with a total under it; groups print
 with subtotals, a blank column and a footer; groups as section rows; and a European CSV
 with semicolons, decimal commas and day-first dates.
 
+Harder layouts are kept apart, so that the question set stays the same from one
+evaluation to the next: headers of two and three rows, years as headings, headings that
+are not in English, and two tables on one sheet (one under the other, or side by side),
+which must be read apart and never mixed.
+
 Every file comes with its truth: where the header is, what the columns are, every
 cell, and questions whose answers are computed here, in plain Python, from the same
 data. Nothing in this module is taken from a real report; every name is invented.
@@ -19,17 +24,23 @@ import json
 import random
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
+#: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
+SPLIT_LAYOUTS = ("stacked", "beside")
+#: Layouts measured on their own, outside the main question set.
+HARD_LAYOUTS = ("two_row", "three_row", "years", "greek", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
 _PEOPLE = ["A. Varn", "B. Okell", "C. Thrale", "D. Imsley", "E. Corran", "F. Daunt", "G. Pell",
            "H. Rusk", "I. Menlow", "J. Astley", "K. Brome", "L. Syke"]
+#: The people on the second table of a sheet that holds two.
+STAFF = tuple(_PEOPLE)
 
 
 @dataclass
@@ -285,12 +296,79 @@ def _questions(t: Truth, rng: random.Random, *, measure: str, second: str, dim: 
         q.append(Question(f"Top 3 {low(dim)}s by total {low(measure)}", "direct", "ranking", ranked[:3]))
 
 
+def things_questions(t: Truth) -> list[Question]:
+    """Questions where rows and things differ: "how many lamps" against a column of units."""
+    if t.family != "sales":
+        return []
+    asked = []
+    for product in sorted({r["Product"] for r in t.rows}):
+        about = [r for r in t.rows if r["Product"] == product]
+        asked += [
+            Question(f"How many {product}s?", "ambiguous", "none"),
+            Question(f"How many {t.row_label}s for {product}?", "direct", "scalar", Decimal(len(about))),
+            Question(f"How many units for {product}?", "direct", "scalar", Decimal(sum(r["Units"] for r in about))),
+        ]
+    return asked
+
+
 def make(family: str, seed: int, n: int | None = None) -> Truth:
     rng = random.Random(f"{family}:{seed}")
     return FAMILIES[family](rng, n or rng.randrange(40, 160))
 
 
 # ---------------------------------------------------------------- writing --
+
+#: What names each row in the families whose rows have a name of their own.
+ROW_NAMES = {"deposits": "Seal", "stock": "SKU", "ledger": "Reference", "expenses": "Claim No"}
+
+
+@dataclass
+class Pair:
+    """Two versions of a report, and the edits that lead from the first to the second."""
+
+    before: Truth
+    after: Truth
+    key: str
+    measure: str
+    #: Row name → change in the measure, for each kind of edit.
+    planted: dict[str, dict[str, Decimal]]
+
+
+def make_pair(family: str, seed: int) -> Pair:
+    """A later version of a report: rows added, dropped, corrected and moved, and the order shuffled."""
+    rng = random.Random(f"pair:{family}:{seed}")
+    whole = make(family, seed)
+    key = ROW_NAMES[family]
+    measure = {"deposits": "Counted", "stock": "Stock Value", "ledger": "Charged", "expenses": "Gross"}[family]
+    rows = [dict(r) for r in whole.rows]
+    rng.shuffle(rows)
+    counts = {kind: rng.randrange(0, 5) for kind in ("new", "missing", "changed", "moved")}
+    picked, start = {}, 0
+    for kind, count in counts.items():
+        picked[kind], start = rows[start:start + count], start + count
+    names = {kind: {r[key] for r in chosen} for kind, chosen in picked.items()}
+    planted: dict[str, dict[str, Decimal]] = {
+        "new": {r[key]: Decimal(str(r[measure])) for r in picked["new"]},
+        "missing": {r[key]: -Decimal(str(r[measure])) for r in picked["missing"]}, "changed": {}, "moved": {}}
+    groups = sorted({r[whole.group] for r in rows})
+    after = []
+    for row in rows:
+        later = dict(row)
+        if row[key] in names["missing"]:
+            continue
+        if row[key] in names["changed"]:
+            by = Decimal(rng.choice([-500, -20, 1, 90, 2500])) + Decimal(rng.randrange(1, 100)) / 100
+            later[measure] = Decimal(str(row[measure])) + by
+            planted["changed"][row[key]] = by
+        elif row[key] in names["moved"]:
+            later[whole.group] = rng.choice([g for g in groups if g != row[whole.group]])
+            planted["moved"][row[key]] = Decimal(0)
+        after.append(later)
+    before = [r for r in rows if r[key] not in names["new"]]
+    rng.shuffle(before)
+    return Pair(replace(whole, rows=before, questions=[]), replace(whole, rows=after, questions=[]), key, measure,
+                planted)
+
 
 def _totals(t: Truth, rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {c.header: sum((r[c.header] for r in rows), type(rows[0][c.header])(0))
@@ -349,6 +427,128 @@ def _grid(t: Truth, variant: str) -> tuple[list[list[Any]], int, list[dict[str, 
     return grid, header_row, ordered
 
 
+def _two_periods(t: Truth) -> Truth:
+    """`t` with its first two amounts given for two years, as a comparison report prints them."""
+    kept = [c for c in t.columns if c.type in ("text", "date")]
+    amounts = [c for c in t.columns if c.totalled][:2]
+    periods = ("This Year", "Last Year")
+    columns = kept + [Col(f"{p} {c.header}", c.type, True) for p in periods for c in amounts]
+    rows = []
+    for i, r in enumerate(t.rows):
+        earlier = t.rows[i - 1]  # Any other figures will do for last year; the row before gives them.
+        rows.append({c.header: r[c.header] for c in kept}
+                    | {f"{p} {c.header}": source[c.header] for p, source in zip(periods, (r, earlier), strict=True)
+                       for c in amounts})
+    name = amounts[0].header
+    said = name.lower().rstrip(".")
+    total = sum((Decimal(str(r[f"This Year {name}"])) for r in rows), Decimal(0))
+    by_group: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_group[r[t.group]] += Decimal(str(r[f"Last Year {name}"]))
+    questions = [
+        Question(f"What is the total this year {said}?", "direct", "scalar", total),
+        Question(f"Total last year {said} by {t.group.lower()}", "direct", "table", dict(by_group)),
+        # Two columns go by this name. One of them alone would be a wrong total.
+        Question(f"What is the total {said}?", "ambiguous", "none"),
+    ]
+    return Truth(t.family, t.title, t.row_label, columns, rows, t.group, questions)
+
+
+def _halves(t: Truth) -> Truth:
+    """`t` with its first two amounts for each half of two years: a heading three rows deep."""
+    kept = [c for c in t.columns if c.type in ("text", "date")]
+    amounts = [c for c in t.columns if c.totalled][:2]
+    spans = [f"{year} {half}" for year in ("2025", "2026") for half in ("First Half", "Second Half")]
+    columns = kept + [Col(f"{s} {c.header}", c.type, True) for s in spans for c in amounts]
+    rows = [{c.header: r[c.header] for c in kept}
+            | {f"{s} {c.header}": t.rows[i - k][c.header] for k, s in enumerate(spans) for c in amounts}
+            for i, r in enumerate(t.rows)]
+    name = amounts[0].header
+    said = name.lower().rstrip(".")
+    total = sum((Decimal(str(r[f"2026 First Half {name}"])) for r in rows), Decimal(0))
+    by_group: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_group[r[t.group]] += Decimal(str(r[f"2025 Second Half {name}"]))
+    questions = [
+        Question(f"What is the total 2026 first half {said}?", "direct", "scalar", total),
+        Question(f"Total 2025 second half {said} by {t.group.lower()}", "direct", "table", dict(by_group)),
+        Question(f"What is the total {said}?", "ambiguous", "none"),
+    ]
+    return Truth(t.family, t.title, t.row_label, columns, rows, t.group, questions)
+
+
+def _by_year(t: Truth) -> Truth:
+    """`t` summed into one line per group and label, with a column for each of four years."""
+    label = next(c for c in t.columns if c.type == "text" and c.header != t.group)
+    amount = next(c for c in t.columns if c.totalled)
+    years = ("2023", "2024", "2025", "2026")
+    sums: dict[tuple[str, str], dict[str, Any]] = {}
+    for i, r in enumerate(t.rows):
+        line = sums.setdefault((r[t.group], r[label.header]), {y: Decimal(0) for y in years})
+        line[years[i % 4]] += Decimal(str(r[amount.header]))
+    rows = [{t.group: g, label.header: d} | line for (g, d), line in sums.items()]
+    by_group: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_group[r[t.group]] += r["2025"]
+    one = rows[0][t.group]
+    questions = [
+        Question("What is the total for 2024?", "direct", "scalar", sum((r["2024"] for r in rows), Decimal(0))),
+        Question(f"Total 2025 by {t.group.lower()}", "direct", "table", dict(by_group)),
+        Question(f"What is the total 2025 for {one}?", "direct", "scalar", by_group[one]),
+    ]
+    columns = [Col(t.group, "text"), label, *(Col(y, "decimal", True) for y in years)]
+    return Truth(t.family, t.title, "line", columns, rows, t.group, questions)
+
+
+def _in_greek(t: Truth) -> Truth:
+    """`t` cut to two labels and two amounts, headed in Greek."""
+    texts = [c for c in t.columns if c.type == "text"][:2]
+    amounts = [c for c in t.columns if c.totalled][:2]
+    names = dict(zip([c.header for c in texts + amounts], ["Κατάστημα", "Περιγραφή", "Ποσό", "Σύνολο ΦΠΑ"],
+                     strict=True))
+    columns = [Col(names[c.header], c.type, c.totalled) for c in texts + amounts]
+    rows = [{names[h]: r[h] for h in names} for r in t.rows]
+    by_group: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_group[r["Κατάστημα"]] += Decimal(str(r["Ποσό"]))
+    questions = [
+        Question("What is the total Ποσό?", "direct", "scalar", sum(by_group.values(), Decimal(0))),
+        Question("Total Ποσό by Κατάστημα", "direct", "table", dict(by_group)),
+    ]
+    return Truth(t.family, t.title, t.row_label, columns, rows, "Κατάστημα", questions)
+
+
+def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[list[Any]], int]:
+    """The cells of a harder layout, and the header's 1-based row."""
+    if variant == "two_row":
+        kept = [c.header for c in t.columns if not c.totalled]
+        upper: list[Any] = [*kept, "This Year", None, "Last Year", None]
+        grid = [[t.title], [], upper, [None] * len(kept) + plain_headers * 2]
+        grid += [[r[c.header] for c in t.columns] for r in t.rows]
+        totals = _totals(t, t.rows)
+        grid.append(["Total"] + [totals.get(c.header) for c in t.columns[1:]])
+        return grid, 4
+    if variant == "three_row":
+        kept = [c.header for c in t.columns if not c.totalled]
+        blank = [None] * len(kept)
+        grid = [[t.title], [], [*kept, "2025", None, None, None, "2026", None, None, None],
+                blank + ["First Half", None, "Second Half", None] * 2, blank + plain_headers * 4]
+        return grid + [[r[c.header] for c in t.columns] for r in t.rows], 5
+    if variant in ("years", "greek"):
+        grid = [[int(c.header) if c.header.isdigit() else c.header for c in t.columns]]
+        grid += [[r[c.header] for c in t.columns] for r in t.rows]
+        totals = _totals(t, t.rows)
+        return [*grid, ["Total"] + [totals.get(c.header) for c in t.columns[1:]]], 1
+    headers = [c.header for c in t.columns]
+    first = [headers, *([r[h] for h in headers] for r in t.rows)]
+    staff: list[list[Any]] = [["Employee", "Hours", "Rate"]]
+    staff += [[name, 30 + i, 15 + i] for i, name in enumerate(STAFF)]
+    if variant == "stacked":
+        return [*first, [], [], *staff], 1
+    # Side by side the two are never the same length for long; the staff list ends first.
+    return [left + [None] + (staff[i] if i < len(staff) else []) for i, left in enumerate(first)], 1
+
+
 def _text(value: Any, european: bool) -> str:
     if value is None:
         return ""
@@ -362,7 +562,14 @@ def _text(value: Any, european: bool) -> str:
 
 def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     """Write `t` in one layout. The file type follows the layout."""
-    grid, header_row, rows = _grid(t, variant)
+    if variant in HARD_LAYOUTS:
+        amounts = [c.header for c in t.columns if c.totalled][:2]
+        reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year, "greek": _in_greek}
+        t = reshape[variant](t) if variant in reshape else t
+        grid, header_row = _hard_grid(t, variant, amounts)
+        rows = t.rows
+    else:
+        grid, header_row, rows = _grid(t, variant)
     folder.mkdir(parents=True, exist_ok=True)
     if variant in ("plain", "european"):
         path = folder / f"{stem}.csv"
@@ -395,6 +602,13 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
         sheet.title = "Report"
         for row in grid:
             sheet.append([float(v) if isinstance(v, Decimal) else v for v in row])
+        if variant == "three_row":
+            kept = sum(1 for c in t.columns if not c.totalled)
+            for c in range(1, kept + 1):
+                sheet.merge_cells(start_row=3, end_row=5, start_column=c, end_column=c)
+            for row_at, width in ((3, 4), (4, 2)):
+                for c in range(kept + 1, kept + 9, width):
+                    sheet.merge_cells(start_row=row_at, end_row=row_at, start_column=c, end_column=c + width - 1)
         book.save(path)
     return Written(path, variant, t, header_row, rows)
 

@@ -300,3 +300,11 @@ def test_model_brief_falls_back_to_code_if_stray_figure_persists(tmp_path):
     assert "999999" not in answer.text
     assert "### What is worth a look — and why" in answer.text
     assert "Why it matters:" in answer.text
+
+
+@pytest.mark.parametrize("question", ["average sales by store", "top 2 stores by total sales"])
+def test_no_share_is_given_of_something_that_is_not_the_whole(session, shop, question):
+    # A sum of averages is nothing, and two stores are not all the sales.
+    answer = session.ask(shop.id, question)
+    assert answer.status == "answered"
+    assert not any("of the total shown" in n for n in answer.notes)

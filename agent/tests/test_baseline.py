@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from .conftest import write_csv
+
 
 def ask(session, report, question):
     return session.ask(report.id, question)
@@ -94,3 +96,29 @@ def test_synonyms_from_the_profile_are_understood(session, shop):
     assert ask(session, shop, "total takings").status != "answered"
     shop.profile.column("sales").synonyms = ["takings"]
     assert ask(session, shop, "total takings").rows == [["910.75"]]
+
+
+TWO_ROW = "Store,Q1,,Q2,\n,Sales,Cost,Sales,Cost\nAthens,743,670,677,863\nPatras,466,307,220,262\n"\
+          "Volos,322,857,175,596\n"
+
+
+def test_an_amount_that_two_columns_share_is_asked_about(session, tmp_path):
+    report = session.load(write_csv(tmp_path, TWO_ROW))
+    answer = ask(session, report, "total sales")
+    assert answer.status == "clarify"
+    assert "Q1 Sales" in answer.text and "Q2 Sales" in answer.text
+    assert ask(session, report, "total q2 sales").rows == [[1072]]
+
+
+def test_columns_with_the_very_same_name_are_asked_about(session, tmp_path):
+    report = session.load(write_csv(tmp_path, "Store,Sales,Sales\nA,1,10\nB,2,20\n"))
+    answer = ask(session, report, "total sales by store")
+    assert answer.status == "clarify"
+    assert "sales_2" in answer.text
+    assert ask(session, report, "total sales_2").rows == [[30]]
+
+
+def test_an_unknown_name_is_quoted_back_as_it_was_typed(session, shop):
+    answer = ask(session, shop, "  total sales of Dogwood")
+    assert answer.status == "cannot_answer"
+    assert answer.text.startswith('I do not know "Dogwood": it is not a column or a value I recognise in this report.')

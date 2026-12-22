@@ -10,6 +10,7 @@ from typing import Any
 
 from vera import core
 from vera import profile as profiles
+from vera.core import SeveralTables
 from vera.profile import Profile
 from vera.store import Store
 
@@ -47,25 +48,44 @@ class Report:
         }
 
 
-def report_id(content: bytes, sheet: str | None = None) -> str:
-    """A report's id: its file's bytes, and the sheet when one is named. Same file, same id."""
+def report_id(content: bytes, sheet: str | None = None, table: int | None = None) -> str:
+    """A report's id: its file's bytes, and the sheet and table when named. Same file, same id."""
     digest = hashlib.sha256(content)
     if sheet:
         digest.update(b"\0sheet:" + sheet.encode("utf-8"))
+    if table:
+        digest.update(b"\0table:" + str(table).encode("ascii"))
     return digest.hexdigest()[:10]
 
 
 def ingest(store: Store, path: Path, sheet: str | None = None, use_library: bool = True,
-           content: bytes | None = None) -> Report:
-    """Read any report file into the store and work out what its columns are."""
+           content: bytes | None = None, number: int | None = None) -> Report:
+    """Read any report file into the store and work out what its columns are.
+
+    `number` says which table to take on a sheet that holds several; without it such a
+    sheet raises `SeveralTables`.
+    """
     path = Path(path)
-    digest = report_id(content if content is not None else path.read_bytes(), sheet)
+    digest = report_id(content if content is not None else path.read_bytes(), sheet, number)
     table = f"r_{digest}"
     with tempfile.TemporaryDirectory() as folder:
         data = Path(folder) / "data.csv"
-        layout = core.layout(path, data, sheet)
+        layout = core.layout(path, data, sheet, number)
         rows = store.load_csv(table, data, [(c["name"], c["type"]) for c in layout["columns"]])
+    if number:
+        layout["source"]["table"] = number
     profile = profiles.build(store, table, layout)
     if use_library:
         profile = profiles.recall(profile)
     return Report(id=digest, table=table, file_name=path.name, layout=layout, profile=profile, rows=rows)
+
+
+def ingest_all(store: Store, path: Path, sheet: str | None = None, use_library: bool = True,
+               content: bytes | None = None) -> list[Report]:
+    """Every table on one sheet, each as a report of its own with its own checks."""
+    path = Path(path)
+    content = content if content is not None else path.read_bytes()
+    try:
+        return [ingest(store, path, sheet, use_library, content)]
+    except SeveralTables as several:
+        return [ingest(store, path, sheet, use_library, content, number=t["table"]) for t in several.tables]

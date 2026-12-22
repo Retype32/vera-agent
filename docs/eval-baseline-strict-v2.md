@@ -13,6 +13,36 @@
 | european | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
 | **all** | 120 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
 
+## Harder layouts
+
+Headings two and three rows deep, years as headings, Greek headings, and two tables on one sheet. The two tables have to be read apart, and never mixed.
+
+| layout | files | read right | questions right | wrong | declined |
+|---|---|---|---|---|---|
+| two_row | 24 | 24 | 72 | 0 | 0 |
+| three_row | 24 | 24 | 72 | 0 | 0 |
+| years | 24 | 24 | 72 | 0 | 0 |
+| greek | 24 | 24 | 48 | 0 | 0 |
+| stacked | 24 | 24 | 556 | 0 | 44 |
+| beside | 24 | 24 | 556 | 0 | 44 |
+
+## Rows or things
+
+"How many lamps?" can mean the sales of lamps or the lamps sold. With two readings, the right reply is to ask; with one, to answer.
+
+| question | asked | right | wrong | declined |
+|---|---|---|---|---|
+| two readings | 24 | 24 | 0 | 0 |
+| one reading | 48 | 48 | 0 | 0 |
+
+## Two versions of a report
+
+Rows added, dropped, corrected and moved between two made-up files in every layout. A pair is right when every edit is found with its exact effect, nothing else is reported, and both totals are right.
+
+| pairs | right | edits planted | edits found | invented |
+|---|---|---|---|---|
+| 100 | 100 | 754 | 754 | 0 |
+
 ## Answering
 
 600 questions over 24 reports.
@@ -42,4 +72,4 @@ Scorer: `strict-v2`. Read errors count as failed questions, not correct declines
 | ledger | 100 | 92.0% | 0.0% | 8.0% |
 | expenses (held out) | 100 | 92.0% | 0.0% | 8.0% |
 
-Median time per question: 0.01 s (slowest 0.04 s).
+Median time per question: 0.00 s (slowest 0.02 s).

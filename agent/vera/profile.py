@@ -304,7 +304,7 @@ def check_totals(store: Store, table: str, layout: dict) -> list[Check]:
     """Do the data rows add up to the totals the report prints? The report checks our reading."""
     checks: list[Check] = []
     for total in layout["totals"]:
-        names = [n for n in total["values"] if re.fullmatch(r"[a-z_][a-z0-9_]*", n)]
+        names = [n for n in total["values"] if re.fullmatch(r"[^\W\d]\w*", n)]
         if not names:
             continue
         sums = ", ".join(f"coalesce(sum({quote(n)}), 0)" for n in names)

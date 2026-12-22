@@ -104,7 +104,7 @@ def grade_cells(kind: str, gold: Any, answer: Answer) -> str:
         ok = len(rows) == 1 and len(rows[0]) == 1 and _equal_number(rows[0][0], gold["value"])
         if not ok and len(rows) == 1 and answer.columns:
             def normalize(name: Any) -> str:
-                return re.sub(r"[^a-z0-9]", "", str(name).casefold())
+                return re.sub(r"[\W_]", "", str(name).casefold())
 
             wanted = normalize(gold["column"])
             matches = [i for i, col in enumerate(answer.columns) if col.get("name") != "_row" and

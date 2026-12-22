@@ -45,7 +45,8 @@ def test_the_model_is_shown_the_columns_and_never_the_rows(shop):
 def test_the_reply_is_held_to_this_reports_columns(shop):
     schema = reply_schema(shop)
     measure = schema["properties"]["plan"]["properties"]["steps"]["items"]["properties"]["measures"]
-    assert measure["items"]["properties"]["col"]["enum"] == ["store", "cashier", "day", "sales", "refunds", "net"]
+    for kind in measure["items"]["anyOf"]:
+        assert kind["properties"]["col"]["enum"] == ["store", "cashier", "day", "sales", "refunds", "net"]
 
 
 def test_a_plan_from_the_model_is_checked_and_run(session, shop):
@@ -186,7 +187,9 @@ def test_fallback_planner_uses_rules_first_and_model_only_when_rules_decline(ses
     assert len(chat.seen) == 1
     # Follow-ups referencing prior turns route to the model even if rules could match a column value.
     from vera.planner.base import Turn
-    chat.replies.append(json.dumps(PLAN))
+    south = json.loads(json.dumps(PLAN))
+    south["plan"]["steps"][0]["filter"] = [{"col": "store", "op": "eq", "value": "South"}]
+    chat.replies.append(json.dumps(south))
     followup = agent.ask(shop, "and for South?", history=[Turn("total sales by store", PLAN["plan"])])
     assert followup.status == "answered"
     assert len(chat.seen) == 2
@@ -292,6 +295,8 @@ def test_local_model_redirects_are_never_followed():
             self.end_headers()
 
         def do_POST(self):  # noqa: N802
+            # Windows drops a connection that closes with a request still unread.
+            self.rfile.read(int(self.headers["Content-Length"]))
             received.append(self.path)
             self.send_response(307)
             self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/target")
@@ -310,6 +315,33 @@ def test_local_model_redirects_are_never_followed():
         with pytest.raises(ModelError):
             OllamaEmbedder(host=host).embed(["synthetic canary"])
         assert received == ["/api/tags", "/api/chat", "/api/embed"]
+    finally:
+        server.shutdown()
+
+
+def test_a_model_server_that_dies_mid_question_is_a_plain_error():
+    from vera.llm.ollama import OllamaEmbedder
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.close_connection = True
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.close_connection = True
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        host = f"http://127.0.0.1:{server.server_port}"
+        assert not Ollama(host=host).available()
+        with pytest.raises(ModelError, match="no answer from the local model"):
+            Ollama(host=host).chat([{"role": "user", "content": "hello"}])
+        with pytest.raises(ModelError, match="no embeddings from the local model"):
+            OllamaEmbedder(host=host).embed(["hello"])
     finally:
         server.shutdown()
 

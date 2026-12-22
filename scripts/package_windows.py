@@ -63,23 +63,8 @@ def make_zip(stage: Path, archive: Path) -> Path:
     return archive
 
 
-def main() -> None:
-    if sys.platform != "win32" or struct.calcsize("P") != 8:
-        raise SystemExit("Build this package on a Windows x64 runner.")
-    OUT.mkdir(exist_ok=True)
-    stage = OUT / NAME
-    if stage.exists():
-        raise SystemExit("Release staging already exists; start with a clean checkout.")
-    stage.mkdir()
-    copy_python(stage / "runtime")
-    (stage / "bin").mkdir()
-    shutil.copy2(ROOT / "core" / "target" / "release" / "vera-core.exe", stage / "bin" / "vera-core.exe")
-    shutil.copytree(ROOT / "agent" / "vera", stage / "agent" / "vera", ignore=IGNORE)
-    shutil.copytree(ROOT / "ui" / "dist", stage / "ui" / "dist")
-    shutil.copytree(ROOT / "sql", stage / "sql")
-    for filename in ("LICENSE", "README.md", "run_vera.bat"):
-        shutil.copy2(ROOT / filename, stage / filename)
-    shutil.copy2(ROOT / "docs" / "windows-preview.md", stage / "START-HERE.md")
+def copy_notices(stage: Path) -> None:
+    """The licences of what the folder carries: the page's packages and the core's crates."""
     # Keep licenses of bundled frontend dependencies, where present.
     notices = stage / "third-party"
     notices.mkdir()
@@ -98,6 +83,26 @@ def main() -> None:
         for path in folder.iterdir():
             if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")):
                 shutil.copy2(path, notices / f"{package['name']}-{package['version']}-{path.name}")
+
+
+def main() -> None:
+    if sys.platform != "win32" or struct.calcsize("P") != 8:
+        raise SystemExit("Build this package on a Windows x64 runner.")
+    OUT.mkdir(exist_ok=True)
+    stage = OUT / NAME
+    if stage.exists():
+        raise SystemExit("Release staging already exists; start with a clean checkout.")
+    stage.mkdir()
+    copy_python(stage / "runtime")
+    (stage / "bin").mkdir()
+    shutil.copy2(ROOT / "core" / "target" / "release" / "vera-core.exe", stage / "bin" / "vera-core.exe")
+    shutil.copytree(ROOT / "agent" / "vera", stage / "agent" / "vera", ignore=IGNORE)
+    shutil.copytree(ROOT / "ui" / "dist", stage / "ui" / "dist")
+    shutil.copytree(ROOT / "sql", stage / "sql")
+    for filename in ("LICENSE", "README.md", "run_vera.bat"):
+        shutil.copy2(ROOT / filename, stage / filename)
+    shutil.copy2(ROOT / "docs" / "install.md", stage / "START-HERE.md")
+    copy_notices(stage)
     build(OUT / "vera-demo.html")
     shutil.copy2(OUT / "vera-demo.html", stage / "vera-demo.html")
     archive = make_zip(stage, OUT / f"{NAME}.zip")

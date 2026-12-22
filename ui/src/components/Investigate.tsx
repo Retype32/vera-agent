@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { api, ApiError } from "../api";
-import { plural } from "../format";
-import type { CaseFile, Cell, Report } from "../types";
+import { api } from "../api";
+import { message, plannerWords, plural } from "../format";
+import type { CaseFile, Report } from "../types";
 import { DataTable } from "./DataTable";
+import { FileRows } from "./FileRows";
 import { RichText } from "./RichText";
 
 interface Props {
@@ -10,6 +11,12 @@ interface Props {
   caseFile: CaseFile | null;
   onCaseFile: (c: CaseFile) => void;
 }
+
+const OUTCOMES: Record<string, string> = {
+  completed: "All steps ran",
+  partial: "Some steps ran",
+  cannot_answer: "Not answered",
+};
 
 function starters(report: Report): string[] {
   const cols = report.profile.columns;
@@ -38,19 +45,17 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
   const [budget, setBudget] = useState(4);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [evidence, setEvidence] = useState<{ columns: string[]; rows: Cell[][] } | null>(null);
 
   async function run(qText: string) {
     const trimmed = qText.trim();
     if (!trimmed || busy) return;
     setBusy(true);
     setError(null);
-    setEvidence(null);
     try {
       const cf = await api.investigate(report.id, trimmed, budget);
       onCaseFile(cf);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(message(e));
     } finally {
       setBusy(false);
     }
@@ -59,10 +64,10 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
   return (
     <div className="investigate-view">
       <section className="card">
-        <h3>Bounded Multi-Step Investigation</h3>
+        <h3>What is behind a figure?</h3>
         <p className="muted">
-          Runs a capped sequence of verified query steps (plan → inspect result → drill-down → traceable source
-          rows) to build an auditable Case File.
+          Name an amount. I run a few checked queries one after another: its total, who leads it, what is behind the
+          leader, and the rows in the file. Every step shows its query.
         </p>
         <form
           className="investigate-controls"
@@ -74,11 +79,11 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask a diagnostic question (e.g., Investigate what drives total diff)…"
+            placeholder="What drives the total?"
             aria-label="Investigation question"
           />
           <label className="budget">
-            <span>Step budget</span>
+            <span>Steps at most</span>
             <select value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
               <option value={2}>2 steps</option>
               <option value={3}>3 steps</option>
@@ -90,22 +95,21 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
             {busy ? "Investigating…" : "Investigate"}
           </button>
         </form>
-        {!caseFile && (
-          <div className="starters" style={{ marginTop: 12, marginBottom: 0 }}>
-            <p className="muted">Try a diagnostic question:</p>
-            {starters(report).map((s) => (
-              <button
-                key={s}
-                onClick={() => {
-                  setQuestion(s);
-                  void run(s);
-                }}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="starters" style={{ marginTop: 12, marginBottom: 0 }}>
+          <p className="muted">For example:</p>
+          {starters(report).map((s) => (
+            <button
+              key={s}
+              disabled={busy}
+              onClick={() => {
+                setQuestion(s);
+                void run(s);
+              }}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
       </section>
 
       {error && (
@@ -121,14 +125,14 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
         <section className="card">
           <div className="case-header">
             <div>
-              <h3>Case File: {caseFile.question}</h3>
+              <h3>{caseFile.question}</h3>
               <small>
-                Planner: {caseFile.planner} · {caseFile.budget_used} / {caseFile.budget_max} verified steps ·{" "}
-                {caseFile.seconds.toFixed(2)}s
+                {plural(caseFile.budget_used, "checked step")} · {plannerWords(caseFile.planner)} ·{" "}
+                {caseFile.seconds.toFixed(2)} s
               </small>
             </div>
             <span className={`verdict ${caseFile.status === "completed" ? "good" : "bad"}`}>
-              {caseFile.status === "completed" ? "Completed" : caseFile.status}
+              {OUTCOMES[caseFile.status] ?? caseFile.status}
             </span>
           </div>
 
@@ -136,17 +140,12 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
 
           {caseFile.source_rows.length > 0 && (
             <div style={{ marginTop: 10 }}>
-              {!evidence ? (
-                <button onClick={() => void api.rows(report.id, caseFile.source_rows).then(setEvidence)}>
-                  Show {plural(caseFile.source_rows.length, "evidence row")} from the file
-                </button>
-              ) : (
-                <DataTable
-                  columns={evidence.columns.map((name) => ({ name }))}
-                  rows={evidence.rows}
-                  caption="Traceable evidence rows from the report file"
-                />
-              )}
+              <FileRows
+                key={`${caseFile.question} ${caseFile.source_rows.join(",")}`}
+                report={report}
+                rows={caseFile.source_rows}
+                label={`Show ${plural(caseFile.source_rows.length, "row")} from the file`}
+              />
             </div>
           )}
 
@@ -155,12 +154,12 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
               <article key={s.step} className="step-card">
                 <div className="step-head">
                   <span className="step-badge">Step {s.step}</span>
-                  <span className="muted">{s.status}</span>
+                  {s.status !== "answered" && <span className="tag">Not answered</span>}
                 </div>
                 <p>
                   <strong>{s.hypothesis}</strong>
                 </p>
-                <p className="muted">Query: “{s.question}”</p>
+                <p className="muted">Asked: “{s.question}”</p>
                 {s.rows.length > 0 ? (
                   <DataTable columns={s.columns} rows={s.rows} limit={12} />
                 ) : (
@@ -168,7 +167,7 @@ export function Investigate({ report, caseFile, onCaseFile }: Props) {
                 )}
                 {(s.plan || s.trace.length > 0) && (
                   <details className="work">
-                    <summary>Verified Plan &amp; SQL</summary>
+                    <summary>The checked plan and its SQL</summary>
                     {Boolean(s.plan) && <pre>{JSON.stringify(s.plan, null, 2)}</pre>}
                     {s.trace.map((t) => (
                       <div key={t.id}>

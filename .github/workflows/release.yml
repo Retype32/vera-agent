@@ -1,0 +1,39 @@
+# A tag such as v0.3.0 builds the Windows, macOS and Linux folders, tests each one unpacked on
+# its own system, and puts them on a draft release. A person reads the draft and publishes it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      mac: true
+
+  draft:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Put the folders on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd release
+          rm -f SHA256SUMS.txt ./*.sha256
+          sha256sum ./*.zip ./*.tar.gz ./*.html > SHA256SUMS.txt
+          notes=(--generate-notes)
+          if [ -f "../docs/releases/$TAG.md" ]; then notes=(--notes-file "../docs/releases/$TAG.md"); fi
+          gh release create "$TAG" --draft --title "Vera $TAG" "${notes[@]}" ./*

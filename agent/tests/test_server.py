@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 from fastapi.testclient import TestClient
 
+from vera import cli
 from vera.planner.baseline import BaselinePlanner
 from vera.server import create_app
 from vera.session import Session
@@ -117,3 +120,47 @@ def test_synthetic_demo_runs_real_reader_checker_and_audit(client):
     assert all(a["claims"] and a["trace"] for a in answers[:3])
     findings = client.get(f"/api/reports/{report['id']}/audit").json()
     assert any(f["rule"] == "duplicate_rows" and f["rows"] == [8, 9] for f in findings)
+
+
+def test_two_versions_are_compared_and_a_missing_key_is_asked_for(client, report_id):
+    later = SHOP.replace(SHOP.splitlines()[-1], SHOP.splitlines()[-1] + "9")
+    other = client.post("/api/reports", files={"file": ("later.csv", later.encode(), "text/csv")}).json()["id"]
+    asked = client.post("/api/compare", json={"before": report_id, "after": other, "key": ["nothing"]})
+    assert asked.status_code == 422 and "not a column of both" in asked.json()["detail"]
+    assert client.post("/api/compare", json={"before": report_id, "after": "nope"}).status_code == 404
+    columns = [c["name"] for c in client.get(f"/api/reports/{report_id}").json()["profile"]["columns"]]
+    body = client.post("/api/compare", json={"before": report_id, "after": other, "key": columns}).json()
+    assert body["before"] == "shop.csv" and body["after"] == "later.csv"
+    assert sum(float(p["effect"]) for p in body["parts"].values()) == float(body["change"])
+
+
+def test_the_demo_has_two_versions_whose_difference_is_explained(client):
+    sample = client.post("/api/demo/versions").json()
+    assert client.post("/api/demo/versions").json()["after"]["id"] == sample["after"]["id"]
+    assert len(client.get("/api/reports").json()) == 2
+    body = client.post("/api/compare", json={"before": sample["before"]["id"], "after": sample["after"]["id"],
+                                             "measure": sample["measure"], "by": sample["by"]}).json()
+    assert body["change"] == "375"
+
+
+@pytest.mark.parametrize(("name", "content", "said"), [
+    ("broken.xlsx", b"not a workbook", "I could not open broken.xlsx as a workbook."),
+    ("notes.txt", b"hello there\nthis is not a table\n", "I found no table in notes.txt."),
+    ("empty.csv", b"", "empty.csv is empty."),
+])
+def test_a_refused_file_is_explained_without_library_errors(client, name, content, said):
+    reply = client.post("/api/reports", files={"file": (name, content)})
+    assert reply.status_code == 422 and reply.json()["detail"].startswith(said)
+    assert "Zip" not in reply.json()["detail"]
+
+
+def test_a_busy_port_is_explained(capfd):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["serve", "--port", str(port), "--planner", "baseline"])
+    assert stopped.value.code != 0
+    said = capfd.readouterr().err
+    assert f"Port {port} is already in use" in said and "Errno" not in said

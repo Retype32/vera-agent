@@ -7,6 +7,7 @@ mistyped setting cannot send a report's column names or a person's question anyw
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
@@ -27,6 +28,10 @@ DEFAULT_NUM_PREDICT = 1024
 DEFAULT_KEEP_ALIVE = "10m"
 #: Default local embedding model when using Ollama embeddings.
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
+
+
+#: How a call can fail: refused, timed out, cut off before or during the reply, or not JSON.
+_NO_ANSWER = (OSError, http.client.HTTPException, ValueError)
 
 
 class ModelError(RuntimeError):
@@ -113,7 +118,7 @@ def _model_info(host: str, model: str) -> dict[str, Any] | None:
                 name = item.get("name") or item.get("model")
                 if isinstance(name, str) and _canonical_model(name) == _canonical_model(model):
                     return item
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+    except _NO_ANSWER:
         pass
     return None
 
@@ -142,7 +147,7 @@ class Ollama:
         try:
             with _DIRECT.open(request, timeout=self.timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no answer from the local model at {self.host}: {exc}") from exc
 
     def available(self) -> bool:
@@ -223,7 +228,7 @@ class OllamaEmbedder:
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
 
         # Fallback for older Ollama servers that expose `/api/embeddings` one prompt at a time.
@@ -235,7 +240,7 @@ class OllamaEmbedder:
                 if not isinstance(vec, list):
                     raise ModelError("Ollama returned no embedding vector.")
                 out.append([float(x) for x in vec])
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
         return out
 

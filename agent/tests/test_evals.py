@@ -284,3 +284,12 @@ def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
     result = matrix.run_matrix(output, "stub:latest", suite="synthetic", seed=42, per_family=2)
     assert calls == [(42, 2, arm) for arm in ("plan", "plan", *ARMS)]
     assert len(list(output.glob("*.jsonl"))) == 6 and "comparison" in result
+
+
+def test_the_evaluation_reports_the_harder_layouts():
+    text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
+    assert "## Harder layouts" in text
+    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("greek", 2)):
+        assert f"| {variant} | 1 | 1 | {questions} | 0 | 0 |" in text
+    for variant in ("stacked", "beside"):
+        assert f"| {variant} | 1 | 1 |" in text
