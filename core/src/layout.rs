@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
+use crate::headings;
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -356,17 +357,6 @@ pub fn slug(header: &str) -> String {
     } else {
         joined
     }
-}
-
-/// Joined headings can run long. Plans take names of up to 64 characters; what is cut is
-/// the middle, since the first and last words tell columns apart.
-fn shorten(name: String) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() <= 56 {
-        return name;
-    }
-    let (start, end): (String, String) = (chars[..20].iter().collect(), chars[chars.len() - 34..].iter().collect());
-    format!("{}_{}", start.trim_end_matches('_'), end.trim_start_matches('_'))
 }
 
 fn unique(name: String, taken: &mut HashSet<String>) -> String {
@@ -765,11 +755,11 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     let mut source_cols: Vec<usize> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut headers: Vec<String> = Vec::new();
+    let mut short = headings::short_names(&header.texts.iter().map(|t| slug(t)).collect::<Vec<_>>());
     for c in 0..width {
         let text = &header.texts[c];
         if !text.is_empty() {
-            let base = slug(text);
-            let base = shorten(base);
+            let base = std::mem::take(&mut short[c]);
             let base = if base.is_empty() { format!("column_{}", letter(c).to_lowercase()) } else { base };
             names.push(unique(base, &mut taken));
             headers.push(text.clone());

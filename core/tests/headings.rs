@@ -1,0 +1,65 @@
+//! Headings the reader once joined wrongly, cut short, or took from a row of data.
+//! Every table here is made up.
+
+use vera_core::grid::{Grid, Merge};
+use vera_core::layout::{analyse, Table};
+
+fn read(csv: &str, merges: &[(usize, usize, usize, usize)]) -> Table {
+    let mut grid = Grid::from_csv_bytes(csv.as_bytes()).unwrap();
+    grid.merges = merges.iter().map(|&(top, left, bottom, right)| Merge { top, left, bottom, right }).collect();
+    analyse(&grid, "t.csv").unwrap()
+}
+
+fn heads(t: &Table) -> Vec<&str> {
+    t.layout.columns.iter().map(|c| c.header.as_str()).collect()
+}
+
+fn names(t: &Table) -> Vec<&str> {
+    t.layout.columns.iter().map(|c| c.name.as_str()).collect()
+}
+
+// ------------------------------------------------------- names cut to length --
+
+#[test]
+fn a_long_name_keeps_the_words_that_tell_it_from_its_neighbours() {
+    let t = read(
+        "Harbour,Boats kept at the harbour through the winter,,,\n\
+         ,Share of boats that were repaired before the season,Share of boats that were painted before the season,\
+         Share of boats that were not insured before the season,Share of boats that were sold before the season\n\
+         Lowmere,1,2,3,4\nSandhope,5,6,7,8\nTarn,9,10,11,12\n",
+        &[(0, 1, 0, 4), (0, 0, 1, 0)],
+    );
+    let names = names(&t);
+    assert!(names.iter().all(|n| n.len() <= 56), "{names:?}");
+    for (name, word) in names[1..].iter().zip(["repaired", "painted", "not_insured", "sold"]) {
+        assert!(name.contains(word), "{name} has lost '{word}'");
+    }
+    let whole = heads(&t)[1].to_lowercase();
+    assert!(names[1].split('_').all(|w| whole.split(' ').any(|h| h == w)), "a word was cut: {}", names[1]);
+}
+
+#[test]
+fn a_long_name_keeps_its_own_heading_and_its_numbers() {
+    let t = read(
+        "Harbour,2031 survey of the working boats kept in the northern and southern harbours,,\n\
+         ,Crewed for 5 to 9 days,Crewed for 10 to 14 days,Not crewed\nLowmere,1,2,3\nSandhope,5,6,7\nTarn,9,10,11\n",
+        &[(0, 1, 0, 3), (0, 0, 1, 0)],
+    );
+    let names = names(&t);
+    assert!(names[1].starts_with("n_2031_") && names[1].ends_with("5_to_9_days"), "{names:?}");
+    assert!(names[2].ends_with("10_to_14_days") && names[3].ends_with("not_crewed"), "{names:?}");
+}
+
+#[test]
+fn a_long_name_is_never_cut_down_to_fit_two_columns() {
+    let t = read(
+        "Task,Average hours a day spent on tasks around the harbour,,,,,\n\
+         ,Married skippers,,Married deckhands,,Single skippers,\n\
+         ,Working full time,Working part time,Working full time,Working part time,Working full time,Working part time\n\
+         Nets,1,2,3,4,5,6\nPaint,2,3,4,5,6,7\nRopes,3,4,5,6,7,8\n",
+        &[(0, 0, 2, 0), (0, 1, 0, 6), (1, 1, 1, 2), (1, 3, 1, 4), (1, 5, 1, 6)],
+    );
+    let names = names(&t);
+    assert!(names[1].contains("married") && names[1].contains("skippers"), "{names:?}");
+    assert!(names[3].contains("deckhands") && names[5].contains("single"), "{names:?}");
+}
