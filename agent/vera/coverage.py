@@ -38,7 +38,7 @@ have had it its this that these those there their i my we our you your me if not
 both what which who whom whose when where why how many much please can could would should give show tell find
 identify calculate compute compare determine provide list state answer table report data dataset sheet file column
 columns row rows value values type types category categories number total sum average mean count highest lowest most
-least more less final specific""".split())
+least more less final specific check rank name""".split())
 
 
 def _words(text: Any) -> set[str]:
@@ -140,7 +140,8 @@ def overlooked(question: str, plan: dict[str, Any], report: Report, rows: list[l
     missing += [n for n in numbers if not used.number(n)]
     if not missing:
         return None
-    listed = ", ".join(f'"{m}"' for m in dict.fromkeys(missing[:4]))
+    once = {m.lower(): m for m in reversed(missing)}
+    listed = ", ".join(f'"{m}"' for m in list(reversed(once.values()))[:4])
     return _issue("overlooked", f"The question names {listed}, and the plan does not use it. Use it in the plan, or "
                                 "reply cannot_answer if the report does not hold it.")
 

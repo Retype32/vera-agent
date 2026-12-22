@@ -83,3 +83,20 @@ def test_amounts_are_not_ranked_as_if_they_were_names(session, shop):
     answer = ask(session, shop, "which store sold the most?", odd, odd, odd, odd)
     assert answer.status == "cannot_answer"
     assert "Net holds amounts" in answer.text
+
+
+def test_a_blank_is_no_figure(session, tmp_path):
+    path = tmp_path / "one.csv"
+    path.write_text("Store,City,Sales\nElm,Cork,\nOak,Trim,20\nAsh,Bray,90\nFir,Naas,30\n", encoding="utf-8")
+    report = session.load(path)
+    average = {"steps": [{"id": "a", "filter": [{"col": "store", "op": "eq", "value": "Elm"}],
+                         "measures": [{"fn": "avg", "col": "sales", "as": "average"}]}]}
+    answer = ask(session, report, "average sales for Elm?", average)
+    assert answer.status == "cannot_answer"
+    assert "no figure" in answer.text
+
+
+def test_a_missing_name_is_listed_once(session, shop):
+    bad = plan()
+    answer = ask(session, shop, "What are the total sales of “NORTH” and north?", bad, bad, bad, bad)
+    assert answer.text.lower().count("north") == 1

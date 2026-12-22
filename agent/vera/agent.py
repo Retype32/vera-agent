@@ -230,6 +230,9 @@ class Agent:
             # "No rows match" is no figure: more often the question was misread than answered.
             return Answer("cannot_answer", f"No row of the report fits that. I looked for: {read_as}.", question,
                           self.planner.name, plan=asked, attempts=attempts, read_as=read_as)
+        if result.shape == "summary" and len(result.rows) == 1 and all(c in (None, "") for c in result.rows[0]):
+            return Answer("cannot_answer", f"The report holds no figure for that. I looked for: {read_as}.", question,
+                          self.planner.name, plan=asked, attempts=attempts, read_as=read_as)
         source_rows: list[int] = []
         if result.shape == "rows" and result.columns and result.columns[0]["name"] == "_row":
             source_rows = [row[0] for row in result.rows]
