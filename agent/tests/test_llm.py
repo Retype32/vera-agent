@@ -187,7 +187,9 @@ def test_fallback_planner_uses_rules_first_and_model_only_when_rules_decline(ses
     assert len(chat.seen) == 1
     # Follow-ups referencing prior turns route to the model even if rules could match a column value.
     from vera.planner.base import Turn
-    chat.replies.append(json.dumps(PLAN))
+    south = json.loads(json.dumps(PLAN))
+    south["plan"]["steps"][0]["filter"] = [{"col": "store", "op": "eq", "value": "South"}]
+    chat.replies.append(json.dumps(south))
     followup = agent.ask(shop, "and for South?", history=[Turn("total sales by store", PLAN["plan"])])
     assert followup.status == "answered"
     assert len(chat.seen) == 2
