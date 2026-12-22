@@ -127,8 +127,12 @@ def of_one_name(name):
                        "measures": [{"fn": "sum", "col": "staff", "as": "n"}]}]}
 
 
-def test_rows_of_one_name_under_different_parts_are_not_added_up(session, groups):
-    answer = ask(session, groups, "How large is the staff working part time?", of_one_name("Part time"))
+def test_rows_of_one_name_under_different_parts_are_not_added_up(session, groups, tmp_path):
+    # The first group is the sum of the other two in every figure, so it stands for them all.
+    assert ask(session, groups, "How large is the staff working part time?", of_one_name("Part time")).rows == [[400]]
+    path = tmp_path / "unlike.csv"
+    path.write_text(GROUPS.replace("Part time,400,40", "Part time,510,70"), encoding="utf-8")
+    answer = ask(session, session.load(path), "How large is the staff working part time?", of_one_name("Part time"))
     assert answer.status == "clarify"
     assert "3 rows" in answer.text and "4, 7, 10" in answer.text
 
