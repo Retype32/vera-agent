@@ -261,11 +261,16 @@ def test_with_leave_the_total_left_out_is_named(folder, tmp_path, nation):
     assert reply["rows"] == [[765]] and any("Wholeland" in w for w in reply["warnings"])
 
 
-def test_totals_that_cannot_be_told_from_their_parts_are_asked_about(desk, folder):
+def test_a_printed_total_stands_for_its_parts_and_an_average_is_asked_about(desk, folder):
     # The same crates counted whole, by day shift and by night shift, each block under its own heading.
+    # The sum is the printed whole, 900 and not 1,800. An average of the three has no such reading.
     (folder / "shifts.csv").write_text(
         "kind,crates,hours\nTotal,,\nPacked,900,41\nLoose,300,17\nDay,,\nPacked,500,28\nLoose,120,9\n"
         "Night,,\nPacked,400,13\nLoose,180,8\n", encoding="utf-8")
     packed = [{"col": "kind", "op": "eq", "value": "Packed"}]
+    report = desk.open_report("shifts.csv")["report_id"]
+    summed = ask(desk, report, {"filter": packed, "measures": [total("crates", "c")]})
+    assert summed["rows"] == [[900]]
+    assert "Read from the total" in summed["warnings"][0]
     with pytest.raises(Refused, match="totals of others"):
-        ask(desk, desk.open_report("shifts.csv")["report_id"], {"filter": packed, "measures": [total("crates", "c")]})
+        ask(desk, report, {"filter": packed, "measures": [{"fn": "avg", "col": "crates", "as": "c"}]})
