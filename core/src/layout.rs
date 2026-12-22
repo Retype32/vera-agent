@@ -228,6 +228,7 @@ fn is_names(grid: &Grid, at: usize) -> bool {
     let cols = filled(row);
     cols.len() >= 2
         && !cols.iter().any(|&c| is_placeholder(&row[c]))
+        && !headings::repeats_under_names(grid, at)
         && (cols.iter().all(|&c| kind_of(&row[c]) == Some(Kind::Text)) || names_periods(grid, at))
 }
 

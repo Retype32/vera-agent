@@ -101,3 +101,19 @@ fn a_box_of_key_lines_above_the_table_is_not_part_of_its_heading() {
     );
     assert_eq!(heads(&t)[1..3], ["Change over: May", "Change over: June"]);
 }
+
+#[test]
+fn a_row_that_says_one_thing_in_every_column_is_data() {
+    let t = read(
+        ",,Spring,Summer,Autumn,Winter\nDock 1,Tenant,Holm Ltd,Holm Ltd,Holm Ltd,Holm Ltd\n,Cargo,Salt,Salt,Salt,Salt\n,Tons,71,64,88,93\n\
+         Dock 2,Tenant,Varn Co,Varn Co,Varn Co,Varn Co\n,Cargo,Tar,Tar,Tar,Tar\n,Tons,57,49,66,72\n",
+        &[(1, 0, 3, 0), (4, 0, 6, 0)],
+    );
+    assert_eq!(heads(&t)[2..], ["Spring", "Summer", "Autumn", "Winter"]);
+    assert_eq!((t.layout.header_row, t.rows.len()), (1, 6));
+    // A row of units, or one measure under each of several groups, is still a heading.
+    let t = read(
+        "Berth,North,South,West\n,Boats,Boats,Boats\nB1,1,2,3\nB2,2,3,4\nB3,3,4,5\n", &[(0, 0, 1, 0)],
+    );
+    assert_eq!(heads(&t), ["Berth", "North Boats", "South Boats", "West Boats"]);
+}

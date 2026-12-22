@@ -92,3 +92,21 @@ pub(crate) fn is_key_box(grid: &Grid, at: usize) -> bool {
     let cols = filled(row);
     cols.iter().filter(|&&c| key(&row[c]) || under(c)).count() * 3 >= cols.len().max(1)
 }
+
+/// Does row `at` say one thing under many different names? "Holm Ltd" under every month is
+/// a row of data about a tenant. Under it such a row has more words; under a heading that
+/// repeats one name for every group come the amounts.
+pub(crate) fn repeats_under_names(grid: &Grid, at: usize) -> bool {
+    let (Some(row), Some(next)) = (grid.rows.get(at), grid.rows.get(at + 1)) else { return false };
+    if at == 0 {
+        return false;
+    }
+    let above = &grid.rows[at - 1];
+    let named: Vec<usize> = filled(above).into_iter().filter(|&c| !row[c].is_empty()).collect();
+    let texts = |row: &[Cell]| named.iter().map(|&c| header_text(&row[c])).collect::<HashSet<_>>().len();
+    named.len() >= 3
+        && texts(above) == named.len()
+        && texts(row) == 1
+        && (0..named[0]).any(|c| above[c].is_empty() && !row[c].is_empty())
+        && named.iter().filter(|&&c| kind_of(&next[c]) == Some(Kind::Text)).count() * 2 > named.len()
+}
