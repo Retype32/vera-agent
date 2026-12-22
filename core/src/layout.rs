@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
 use crate::headings;
+use crate::numerals::{self, Style};
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -974,11 +975,12 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     }
 
     // Decide each column's type and write its values.
+    let styles = numerals::styles(&cells);
     let mut columns: Vec<Column> = Vec::new();
     let mut values: Vec<Vec<Option<String>>> = Vec::new();
     if let Some((header_text, column)) = section_column {
         let name = unique(slug(&header_text), &mut taken);
-        let (col, vals) = type_column(&name, &header_text, None, &column, &data_rows(&body, &data_at), &mut warnings);
+        let (col, vals) = type_column(&name, &header_text, None, &column, &Style::default(), &data_rows(&body, &data_at), &mut warnings);
         columns.push(col);
         values.push(vals);
     }
@@ -988,6 +990,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
             &headers[k],
             Some(letter(source_cols[k])),
             &cells[k],
+            &styles[k],
             &data_rows(&body, &data_at),
             &mut warnings,
         );
@@ -1015,7 +1018,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                     if kind != "int" && kind != "decimal" {
                         continue;
                     }
-                    if let Reading::Num { value, .. } = read_cell(&body[i].1[source_cols[k]]) {
+                    if let Reading::Num { value, .. } = styles[k].read(&body[i].1[source_cols[k]]) {
                         printed.insert(names[k].clone(), format_number(value));
                     }
                 }
@@ -1104,10 +1107,12 @@ fn type_column(
     header: &str,
     source: Option<String>,
     cells: &[Cell],
+    style: &Style,
     file_rows: &[usize],
     warnings: &mut Vec<String>,
 ) -> (Column, Vec<Option<String>>) {
-    let readings: Vec<Reading> = cells.iter().map(read_cell).collect();
+    let readings: Vec<Reading> = cells.iter().map(|c| style.read(c)).collect();
+    warnings.extend(style.notes(header));
     let n = readings.iter().filter(|r| **r != Reading::Empty).count();
     let count = |f: &dyn Fn(&Reading) -> bool| readings.iter().filter(|r| f(r)).count();
     let nums = count(&|r| matches!(r, Reading::Num { .. }));

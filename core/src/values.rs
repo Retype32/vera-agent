@@ -66,6 +66,17 @@ pub fn parse_number(raw: &str) -> Option<(f64, bool)> {
         negative = true;
         s = s[1..s.len() - 1].to_string();
     }
+    // Spaces may group thousands ("1 204 300"). "152 37" is two numbers, not 15237.
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let digits_first = |w: &str| w.chars().take_while(char::is_ascii_digit).count();
+    if words.windows(2).any(|w| w[0].ends_with(|c: char| c.is_ascii_digit()) && !matches!(digits_first(w[1]), 0 | 3)) {
+        return None;
+    }
+    // A minus sign as it is printed; a dash serves for one right before a digit.
+    let printed = s.strip_prefix(['\u{2212}', '\u{2013}']).filter(|t| t.starts_with(|c: char| c.is_ascii_digit()));
+    if let Some(rest) = printed {
+        s = format!("-{rest}");
+    }
     s = s
         .chars()
         .filter(|c| !matches!(c, '€' | '$' | '£' | ' ' | '\u{a0}' | '\u{202f}'))
@@ -95,7 +106,8 @@ pub fn parse_number(raw: &str) -> Option<(f64, bool)> {
             // "12,50" is a decimal comma; "1,234" is a thousands separator.
             let after = s.len() - s.find(',').unwrap() - 1;
             let before = s.find(',').unwrap();
-            if after == 3 && (1..=3).contains(&before) {
+            // "0,127" too is a decimal: no thousands begin with a nought.
+            if after == 3 && (1..=3).contains(&before) && !s.starts_with('0') {
                 s.replace(',', "")
             } else {
                 s.replace(',', ".")

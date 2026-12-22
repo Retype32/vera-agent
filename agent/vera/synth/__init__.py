@@ -8,7 +8,8 @@ with semicolons, decimal commas and day-first dates.
 
 Harder layouts are kept apart, so that the question set stays the same from one
 evaluation to the next: headers of two and three rows, years as headings, headings that
-are not in English, columns that are numbered, one heading beside a blank corner, and two tables on one
+are not in English, columns that are numbered, one heading beside a blank corner, figures
+written as text with stars and by the European custom ("1.234,50*"), and two tables on one
 sheet (one under the other, or side by side), which must be read apart and never mixed.
 
 Every file comes with its truth: where the header is, what the columns are, every
@@ -33,7 +34,7 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "numbered", "lone", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "marked", "numbered", "lone", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -560,6 +561,15 @@ def _lone(t: Truth) -> Truth:
     return Truth(t.family, t.title, "line", [Col("", "text"), Col(amount.header, "decimal")], rows, "", [question])
 
 
+def _marked(value: Any, at: int) -> str:
+    """A figure as "1.234,50", every third one with a star; other values as in a European file."""
+    if isinstance(value, bool) or not isinstance(value, int | Decimal):
+        return _text(value, european=True)
+    text = f"{abs(value):,.2f}" if isinstance(value, Decimal) else f"{abs(value):,}"
+    text = text.translate(str.maketrans(",.", ".,"))
+    return ("\u2212" if value < 0 else "") + text + ("*" if at % 3 == 0 else "")
+
+
 def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[list[Any]], int]:
     """The cells of a harder layout, and the header's 1-based row."""
     if variant == "two_row":
@@ -587,6 +597,8 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
         totals = _totals(t, t.rows)
         return [*grid, ["Total"] + [totals.get(c.header) for c in t.columns[1:]]], 1
     headers = [c.header for c in t.columns]
+    if variant == "marked":
+        return [headers, *([_marked(r[h], i) for h in headers] for i, r in enumerate(t.rows))], 1
     if variant == "numbered":
         return [[int(h) if h.isdigit() else h for h in headers], *([r[h] for h in headers] for r in t.rows)], 1
     if variant == "lone":
@@ -623,10 +635,10 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     else:
         grid, header_row, rows = _grid(t, variant)
     folder.mkdir(parents=True, exist_ok=True)
-    if variant in ("plain", "european"):
+    if variant in ("plain", "european", "marked"):
         path = folder / f"{stem}.csv"
         with path.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle, delimiter=";" if variant == "european" else ",")
+            writer = csv.writer(handle, delimiter="," if variant == "plain" else ";")
             for row in grid:
                 writer.writerow([_text(v, variant == "european") for v in row])
     elif variant == "grouped":

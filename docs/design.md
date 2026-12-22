@@ -345,6 +345,14 @@ cannot emit a plan about a column that is not there.
   the names, spans such as 4–8, and one heading beside a blank corner. The last is looked for only
   where nothing else heads the table, and two of them on a sheet are two tables. Before, such a
   sheet was refused, or its first row of data was taken for the heading.
+* **A column says how its figures are written.** "1.234" alone can be read two ways, so the marks
+  in the rest of the column decide, then the other columns of figures on the sheet, and the printed
+  totals are read the same way. Stars and footnotes are taken off, and so is a unit that stands
+  beside every figure; each is said in a warning. Different units in one column stay text, and so
+  do figures in brackets among starred ones, which are errors of estimates and not losses.
+* **"Too small to measure" is not a blank.** A column with "<0.001", "low" or "BLQ" stays text and
+  its sums are declined. As blanks, those cells would be missing from "which is lowest?", and the
+  answer would be wrong.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 
