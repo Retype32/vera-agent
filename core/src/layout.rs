@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
+use crate::sections::{self, Line};
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -831,8 +832,9 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                 }
             }
         }
-        if all_cells.len() == 1 && texts.len() == 1 && ncols > 2 {
-            kinds.push(RowKind::Section(row[all_cells[0]].as_text().unwrap().to_string()));
+        let lone_name = all_cells.len() == 1 && (texts.len() == 1 || is_year(&row[all_cells[0]]));
+        if lone_name && ncols > 2 {
+            kinds.push(RowKind::Section(cell_text(&row[all_cells[0]])));
         } else if cells.len() >= min_cells {
             kinds.push(RowKind::Data);
         } else {
@@ -843,7 +845,8 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     let first_data = kinds.iter().position(|k| *k == RowKind::Data);
     let first_section = kinds.iter().position(|k| matches!(k, RowKind::Section(_)));
     let last_data = kinds.iter().rposition(|k| *k == RowKind::Data);
-    let sections_lead = matches!((first_section, first_data), (Some(s), Some(d)) if s < d);
+    let sections_lead = matches!((first_section, first_data), (Some(s), Some(d)) if s < d)
+        || sections::start_late(&lines(&kinds, &body, &source_cols), &in_name_column(&kinds, &body, &source_cols));
     for (i, kind) in kinds.iter_mut().enumerate() {
         if matches!(kind, RowKind::Section(_)) && (!sections_lead || last_data.is_none_or(|d| i > d)) {
             *kind = RowKind::Note;
@@ -933,42 +936,13 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         }
     }
 
-    // Section rows become a column of their own.
-    let section_count = kinds.iter().filter(|k| matches!(k, RowKind::Section(_))).count();
-    let mut section_column: Option<(String, Vec<Cell>)> = None;
-    if section_count > 0 {
-        let labels: Vec<&String> = kinds
-            .iter()
-            .filter_map(|k| if let RowKind::Section(l) = k { Some(l) } else { None })
-            .collect();
-        let pairs: Vec<Option<(String, String)>> = labels.iter().map(|l| split_key_value(l)).collect();
-        let shared_key = match pairs.first() {
-            Some(Some((key, _))) if pairs.iter().all(|p| p.as_ref().is_some_and(|(k, _)| k == key)) => Some(key.clone()),
-            _ => None,
-        };
-        let mut current = Cell::Empty;
-        let mut column = Vec::with_capacity(data_at.len());
-        for kind in &kinds {
-            match kind {
-                RowKind::Section(label) => {
-                    let value = match (&shared_key, split_key_value(label)) {
-                        (Some(_), Some((_, value))) => value,
-                        _ => label.clone(),
-                    };
-                    current = Cell::Text(value);
-                }
-                RowKind::Data => column.push(current.clone()),
-                _ => {}
-            }
-        }
-        let header_text = shared_key.unwrap_or_else(|| "Section".to_string());
-        section_column = Some((header_text, column));
-    }
+    // Section rows, and other names that stand once over their rows, become columns of their own.
+    let parts = section_columns(&kinds, &body);
 
     // Decide each column's type and write its values.
     let mut columns: Vec<Column> = Vec::new();
     let mut values: Vec<Vec<Option<String>>> = Vec::new();
-    if let Some((header_text, column)) = section_column {
+    for (header_text, column) in parts {
         let name = unique(slug(&header_text), &mut taken);
         let (col, vals) = type_column(&name, &header_text, None, &column, &data_rows(&body, &data_at), &mut warnings);
         columns.push(col);
@@ -1084,6 +1058,83 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         },
         rows,
     })
+}
+
+/// The rows under the header as `sections` looks at them.
+fn lines(kinds: &[RowKind], body: &[(usize, &Vec<Cell>)], cols: &[usize]) -> Vec<Line> {
+    let names = name_columns(kinds, body, cols);
+    kinds
+        .iter()
+        .zip(body)
+        .map(|(kind, (_, row))| match kind {
+            RowKind::Data => {
+                let texts: Vec<String> = names.iter().map(|&c| cell_text(&row[c])).collect();
+                Line::Data { label: texts.first().cloned().unwrap_or_default(), key: texts.join("\u{1f}").to_lowercase() }
+            }
+            RowKind::Section(name) => Line::Section(name.clone()),
+            RowKind::Total { label, .. } => Line::Total(label.clone()),
+            RowKind::Note => Line::Other,
+        })
+        .collect()
+}
+
+/// The columns whose filled cells are nearly all names or dates.
+fn name_columns(kinds: &[RowKind], body: &[(usize, &Vec<Cell>)], cols: &[usize]) -> Vec<usize> {
+    let rows: Vec<&Vec<Cell>> = kinds.iter().zip(body).filter(|(k, _)| **k == RowKind::Data).map(|(_, (_, r))| *r).collect();
+    cols.iter()
+        .copied()
+        .filter(|&c| {
+            let filled = rows.iter().filter(|r| !r[c].is_empty()).count();
+            let names = rows.iter().filter(|r| matches!(kind_of(&r[c]), Some(Kind::Text | Kind::Date))).count();
+            filled * 2 >= rows.len() && names * 10 >= filled * 9
+        })
+        .collect()
+}
+
+/// For each row, is its first filled cell in the column that names the rows?
+fn in_name_column(kinds: &[RowKind], body: &[(usize, &Vec<Cell>)], cols: &[usize]) -> Vec<bool> {
+    let first = name_columns(kinds, body, cols).first().copied();
+    body.iter().map(|(_, row)| first.is_some() && filled(row).first().copied() == first).collect()
+}
+
+/// The columns that section rows make: one, or two when some sections stand inside others.
+fn section_columns(kinds: &[RowKind], body: &[(usize, &Vec<Cell>)]) -> Vec<(String, Vec<Cell>)> {
+    let labels: Vec<&String> =
+        kinds.iter().filter_map(|k| if let RowKind::Section(l) = k { Some(l) } else { None }).collect();
+    if labels.is_empty() {
+        return Vec::new();
+    }
+    let pairs: Vec<Option<(String, String)>> = labels.iter().map(|l| split_key_value(l)).collect();
+    let shared_key = match pairs.first() {
+        Some(Some((key, _))) if pairs.iter().all(|p| p.as_ref().is_some_and(|(k, _)| k == key)) => Some(key.clone()),
+        _ => None,
+    };
+    let gaps: Vec<bool> = (0..body.len()).map(|i| i > 0 && body[i].0 > body[i - 1].0 + 1).collect();
+    let inside = sections::inside(&lines(kinds, body, &[]), &gaps).filter(|_| shared_key.is_none());
+    let (mut outer, mut inner) = (Cell::Empty, Cell::Empty);
+    let (mut sections, mut subsections) = (Vec::new(), Vec::new());
+    for (i, kind) in kinds.iter().enumerate() {
+        match kind {
+            RowKind::Section(label) if inside.as_ref().is_some_and(|f| f[i]) => inner = Cell::Text(label.clone()),
+            RowKind::Section(label) => {
+                let value = match (&shared_key, split_key_value(label)) {
+                    (Some(_), Some((_, value))) => value,
+                    _ => label.clone(),
+                };
+                (outer, inner) = (Cell::Text(value), Cell::Empty);
+            }
+            RowKind::Data => {
+                sections.push(outer.clone());
+                subsections.push(inner.clone());
+            }
+            _ => {}
+        }
+    }
+    let mut columns = vec![(shared_key.unwrap_or_else(|| "Section".to_string()), sections)];
+    if inside.is_some() {
+        columns.push(("Subsection".to_string(), subsections));
+    }
+    columns
 }
 
 fn data_rows(body: &[(usize, &Vec<Cell>)], data_at: &[usize]) -> Vec<usize> {
