@@ -188,6 +188,26 @@ def not_averaged(question: str, plan: dict[str, Any], report: Report) -> dict[st
                                   "divide with \"compute\".")
 
 
+_ADDED = re.compile(r"\b(?:sum|total|combined total) of\b.+\band\b", re.IGNORECASE)
+_SUBTRACTED = re.compile(r"\bdifference (?:between|in)\b.+\b(?:and|between)\b", re.IGNORECASE)
+
+
+def left_apart(question: str, plan: dict[str, Any], rows: list[list[Any]]) -> dict[str, str] | None:
+    """Two figures given where the question asks for their sum or their difference."""
+    step = _final(plan)
+    if len(rows) != 1 or step.get("group_by") or len(step.get("measures") or []) != 2 \
+            or any(s.get("compute") for s in plan["steps"]):
+        return None
+    if _SUBTRACTED.search(question):
+        word, op = "difference", "sub"
+    elif _ADDED.search(question):
+        word, op = "sum", "add"
+    else:
+        return None
+    return _issue("left_apart", f"The question asks for one figure, the {word}, and the plan gives its two parts. "
+                                f"Finish it with \"compute\" and op \"{op}\".")
+
+
 def ranked_amounts(plan: dict[str, Any], report: Report) -> dict[str, str] | None:
     """A ranking whose "names" are themselves amounts."""
     for step in plan["steps"]:

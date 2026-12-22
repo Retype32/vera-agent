@@ -201,3 +201,17 @@ def test_answers_yes_and_no_are_both_amounts(session, tmp_path):
     path = tmp_path / "votes.csv"
     path.write_text("Question,Votes yes,Votes no\nA,37,3\nB,40,0\nC,39,1\nD,16,4\nE,12,9\n", encoding="utf-8")
     assert session.load(path).profile.column("votes_no").role == "measure"
+
+
+@pytest.mark.parametrize(("question", "op"), [
+    ("What is the sum of sales and costs for North?", "add"),
+    ("What is the difference between sales and costs for North?", "sub")])
+def test_two_figures_are_not_left_for_the_reader_to_put_together(session, tmp_path, question, op):
+    path = tmp_path / "two.csv"
+    path.write_text("Store,Sales,Costs\nNorth,30,12\nSouth,20,9\nEast,11,7\n", encoding="utf-8")
+    apart = {"id": "a", "filter": NORTH, "measures": [{"fn": "sum", "col": "sales", "as": "s"},
+                                                      {"fn": "sum", "col": "costs", "as": "c"}]}
+    joined = {**apart, "compute": [{"as": "r", "op": op, "left": "s", "right": "c"}]}
+    answer = ask(session, session.load(path), question, {"steps": [apart]}, {"steps": [joined]})
+    assert "one figure" in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"
