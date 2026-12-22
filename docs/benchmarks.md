@@ -114,9 +114,9 @@ What this says:
 - **A valid plan is not a right answer.** In the first measurement checked plans were wrong 19 times and unchecked SQL 8
   times. The checker proves that a plan can run, not that it is about the question. Most checks added since ask
   the second thing: is every name used, is an average an average, is a month a month.
-- **What is still wrong** on the newest fresh questions: five of the eight are counts with a limit ("more than so
+- **What was wrong on seed 41:** five of the eight are counts with a limit ("more than so
   much") that differ from the expected number; one compares two totals that both came out as 0; one average differs; and
-  one differs only in rounding. They have not been traced further, so that this set stays unused for fixing.
+  one differs only in rounding. Sets 41 and 59 were used for the fixes that came after them.
 
 How the "after" rows were made: the plan logged before was offered first, and the model was asked again only when a new
 check sent it back. The seed 23 rows were measured on commits `8fee374` and `f53d8bb`. The free SQL arm on seed 11 was

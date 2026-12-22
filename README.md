@@ -45,8 +45,8 @@ checking turns wrong answers into declined ones; on real tables it does so only 
 | the same 121, the model writing SQL on its own | 17.4% | 19.8% | 62.8% |
 
 The first two sets were written by the author of Vera, so they show what it does on the layouts and wordings it was
-built for. The last two rows show that Vera finds more right answers than plain SQL and also gives more wrong ones: on hard tables a small model still misreads questions, and a plan that
-passes the checks can answer the wrong one. [All measurements, their limits and how to repeat them](docs/benchmarks.md)
+built for. The last two rows show that Vera finds more right answers than plain SQL and also gives more wrong
+ones: on hard tables a small model still misreads questions, and a plan that passes the checks can answer the wrong one. [All measurements, their limits and how to repeat them](docs/benchmarks.md)
 
 ## Try it
 
