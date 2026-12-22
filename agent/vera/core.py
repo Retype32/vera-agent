@@ -9,6 +9,10 @@ from typing import Any
 
 from vera.paths import core_binary
 
+#: Seconds one call may take. Reading the largest file the page accepts takes a few; a call
+#: that runs this long will not come back, and whoever asked is waiting.
+TIME_LIMIT = 120
+
 
 class CoreError(RuntimeError):
     """The core could not serve the request at all (a missing file, an unreadable workbook)."""
@@ -27,14 +31,18 @@ class SeveralTables(CoreError):
 
 
 def _run(args: list[str], payload: dict | None = None) -> dict[str, Any]:
-    result = subprocess.run(
-        [str(core_binary()), *args],
-        input=json.dumps(payload) if payload is not None else None,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [str(core_binary()), *args],
+            input=json.dumps(payload) if payload is not None else None,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=TIME_LIMIT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CoreError(f"this took longer than {TIME_LIMIT} seconds, so it was stopped") from exc
     try:
         reply = json.loads(result.stdout)
     except json.JSONDecodeError as exc:

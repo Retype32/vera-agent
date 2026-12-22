@@ -110,10 +110,16 @@ class _Words:
         columns = [c for c in step.get("select") or [] if c != "_row"]
         if columns:
             parts.append("showing " + _all_of([self.column(c) for c in columns]))
-        for order in step.get("order_by") or []:
-            parts.append(f"{'highest' if order.get('dir') == 'desc' else 'lowest'} {self.column(order['by'])} first")
-        if step.get("limit"):
-            parts.append(f"first {step['limit']} only")
+        orders = [f"{'highest' if o.get('dir') == 'desc' else 'lowest'} {self.column(o['by'])}"
+                  for o in step.get("order_by") or []]
+        limit = step.get("limit")
+        if limit and len(orders) == 1:
+            kept = "only the one" if limit == 1 else f"the {limit}"
+            parts.append(f"keeping {kept} with the {orders[0]}")
+        else:
+            parts += [f"{order} first" for order in orders]
+            if limit:
+                parts.append("keeping only the first" + (f" {limit}" if limit > 1 else ""))
         return ", ".join(parts)
 
 
