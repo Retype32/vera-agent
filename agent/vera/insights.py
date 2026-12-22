@@ -286,6 +286,17 @@ def exceptions(store: Store, report: Report) -> Fact:
                  {"name": "rows", "type": "int"}], rows, sorted({c for f in findings for c in f.columns}))
 
 
+def failed_checks(report: Report) -> str | None:
+    """Beside an answer: the report's printed totals disagree with its rows, and where. Without
+    this, a figure from a report that contradicts itself looks as sound as any other."""
+    failed = [c for c in report.profile.checks if not c.ok]
+    if not failed:
+        return None
+    more = f", and {len(failed) - 2} more" if len(failed) > 2 else ""
+    return ("The report's own totals do not add up, so treat its figures with care: "
+            + "; ".join(f"{c.subject}, {c.detail}" for c in failed[:2]) + more + ".")
+
+
 def checks(report: Report) -> Fact:
     found = report.profile.checks
     if not found:
@@ -413,9 +424,20 @@ def mentioned(question: str, report: Report) -> tuple[str | None, list[str]]:
     return measure, groups
 
 
-def context_note(columns: list[dict[str, Any]], rows: list[list[Any]], truncated: bool) -> str | None:
-    """For a ranked or grouped result: what share the leader and the top three hold. Worked out from the rows."""
-    if truncated or len(rows) < 2 or len(columns) < 2:
+def _parts_of_a_whole(plan: dict[str, Any]) -> bool:
+    """Do the plan's rows add up to something? Totals and counts of every group do. Averages do
+    not, and the first few of a ranking are not the whole."""
+    if not plan.get("steps") or any(step.get("limit") for step in plan["steps"]):
+        return False
+    answer = next((s for s in plan["steps"] if s["id"] == plan.get("answer")), plan["steps"][-1])
+    measures = answer.get("measures") or []
+    return bool(measures) and not answer.get("compute") and all(m["fn"] in ("sum", "count") for m in measures)
+
+
+def context_note(plan: dict[str, Any], columns: list[dict[str, Any]], rows: list[list[Any]],
+                 truncated: bool) -> str | None:
+    """For a grouped result: what share the leader and the top three hold. Worked out from the rows."""
+    if truncated or len(rows) < 2 or len(columns) < 2 or not _parts_of_a_whole(plan):
         return None
     group_idx = [i for i, c in enumerate(columns) if c.get("role") in ("dimension", "date", "id")]
     measure_idx = [i for i, c in enumerate(columns)

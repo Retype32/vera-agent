@@ -116,3 +116,9 @@ def test_columns_with_the_very_same_name_are_asked_about(session, tmp_path):
     assert answer.status == "clarify"
     assert "sales_2" in answer.text
     assert ask(session, report, "total sales_2").rows == [[30]]
+
+
+def test_an_unknown_name_is_quoted_back_as_it_was_typed(session, shop):
+    answer = ask(session, shop, "  total sales of Dogwood")
+    assert answer.status == "cannot_answer"
+    assert answer.text.startswith('I do not know "Dogwood": it is not a column or a value I recognise in this report.')

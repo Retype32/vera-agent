@@ -109,3 +109,17 @@ Retail,S4,-10.00
     assert answer.status == "answered"
     assert len(answer.rows) == 1
     assert any("2 other deposits tie at Diff = 50.00 (3 in all)" in note for note in answer.notes)
+
+
+def test_a_report_whose_totals_do_not_add_up_says_so_beside_the_answer(session, tmp_path):
+    rows = "Branch,Declared\nElm,100\nOak,1250\nAsh,300\nTotal,650\n"
+    path = tmp_path / "declared.csv"
+    path.write_text(rows, encoding="utf-8")
+    answer = session.ask(session.load(path).id, "total declared")
+    assert answer.status == "answered"
+    note = next(n for n in answer.notes if "do not add up" in n)
+    assert "rows add up to 1650, the report prints 650" in note
+
+    path.write_text(rows.replace("1250", "250"), encoding="utf-8")
+    sound = session.ask(session.load(path).id, "total declared")
+    assert not any("add up" in n for n in sound.notes)

@@ -262,6 +262,15 @@ cannot emit a plan about a column that is not there.
   of its regions. A row that equals the sum of its neighbours is left out of rankings, and out
   of sums when its parts are all there, with a note naming it. When only its name says it
   is a total, the person is asked. Asking for that row by name still works.
+* **A file may not ask for more than 25 million cells.** A 1.4 KB workbook with one cell in each
+  far corner asked for 549 GB. Sheets are now measured cell by cell before they are laid out,
+  and one that is too large is refused with its size and the likely cause.
+* **A quote that never closes is an error.** Read as one long field, it made every later row
+  vanish without a word. An inch mark inside a field (`19" screen`) opens nothing.
+* **A report that contradicts itself says so beside every answer,** not only on the page: an
+  answer read by an assistant or a script carries the same warning.
+* **Shares are given only of a whole.** "28% of the total shown" was printed for averages and for
+  the top few of a ranking, where it means nothing.
 * **No matching rows is a decline.** "Nothing matches" after a misread question reads like a
   finding. Grouped answers without rows now say what was looked for and count as declined.
 * **A figure must stand beside its own name.** `check_figures` asks whether a number exists;

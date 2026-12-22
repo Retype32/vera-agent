@@ -226,10 +226,13 @@ class Agent:
             column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
         notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
+        unsound = insights.failed_checks(report)
+        if unsound:
+            notes.append(unsound)
         tie = self._tie_note(report, run, result)
         if tie:
             notes.append(tie)
-        context = insights.context_note(result.columns, result.rows, result.truncated)
+        context = insights.context_note(run.plan or {}, result.columns, result.rows, result.truncated)
         if context:
             notes.append(context)
         if result.truncated:
