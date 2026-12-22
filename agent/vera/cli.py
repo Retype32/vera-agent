@@ -294,7 +294,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         import uvicorn
 
+        from vera.launcher import explain_port_problems
         from vera.server import create_app
+        explain_port_problems(args.host, args.port)
         print(f"Vera is at http://{args.host}:{args.port}. Ctrl+C stops it.")
         uvicorn.run(create_app(Session(choose_planner(args.planner))), host=args.host, port=args.port,
                     log_level="warning")

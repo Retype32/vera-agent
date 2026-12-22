@@ -7,7 +7,8 @@ import json
 from tests.conftest import write_csv
 from tests.test_llm import PLAN, Canned
 from vera import cli, synth
-from vera.investigate import investigate
+from vera.demo import load_demo
+from vera.investigate import InvestigationStep, _leader, investigate
 from vera.planner.baseline import BaselinePlanner
 from vera.planner.llm import LLMPlanner
 from vera.report import ingest
@@ -76,3 +77,25 @@ def test_cli_investigate_json(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "completed"
     assert payload["budget_used"] <= 3 and len(payload["steps"]) >= 2
+
+
+def test_the_summary_gives_the_amount_that_was_asked_about(session):
+    """Refunds were once summed up with the figure of the last column, Net, under a row number."""
+    case = investigate(session.store, load_demo(session), "Investigate what drives refunds", BaselinePlanner())
+    assert "Birch leads with total refunds 130.00." in case.conclusion
+    assert "the highest is file row 7, with Refunds 50.00." in case.conclusion
+    assert "1400" not in case.conclusion and "1,400" not in case.conclusion
+    assert "names no amount" not in case.conclusion
+
+
+def test_a_question_that_names_no_amount_is_told_what_was_looked_at(session):
+    case = investigate(session.store, load_demo(session), "What is the weather?", BaselinePlanner())
+    assert case.conclusion.startswith("Your question names no amount in this report, so I looked at Sales.")
+
+
+def test_a_result_in_no_order_is_not_led_by_its_first_line():
+    step = InvestigationStep(1, "h", "q", "answered", "", plan={"steps": [{"id": "a"}]},
+                             columns=[{"name": "store", "type": "text", "role": "dimension"},
+                                      {"name": "total", "type": "decimal", "role": "measure"}],
+                             rows=[["Alder", "3920"], ["Birch", "4420"]])
+    assert _leader(step) == "Birch leads with total 4,420.00."

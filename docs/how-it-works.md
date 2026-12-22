@@ -36,7 +36,7 @@ question ─┬─► Single turn: 4. PLAN       Rule-based BaselinePlanner (run
 | **Rust** | `core/` | Spreadsheet/CSV layout recovery, typed plan checking & parameterised SQL compilation, JSON-Schema generation, subset-sum solver (`vera-core`). Separate process so the checker cannot be monkey-patched from Python. |
 | **Python** | `agent/` | FastAPI HTTP server, CLI, DuckDB store & multi-sheet memory, Hybrid RAG (`HashEmbedder`, `OllamaEmbedder`, RRF), profiling, audits, bounded investigation loop, synthetic data, and benchmark harnesses. |
 | **SQL (DuckDB)** | `sql/` | Report-agnostic audit rules (duplicate rows, broken arithmetic relations, extreme outliers, broken pairings). |
-| **TypeScript / React** | `ui/` | Local web interface (`Reading`, `Ask`, `Investigate`, `Worth a look`, `Library (Memory)`) formatting decimal strings without floating-point rounding. |
+| **TypeScript / React** | `ui/` | Local web interface (`Reading`, `Ask`, `Investigate`, `Worth a look`, `Compare`, `Library`) formatting decimal strings without floating-point rounding. |
 
 ## CLI Reference
 
@@ -84,7 +84,7 @@ information.
 
 ## Walkthrough, in pictures
 
-Taken before the Compare tab was added.
+The page with made-up reports, on rules alone.
 
 ![Vera end-to-end UI walkthrough](assets/vera-demo.gif)
 

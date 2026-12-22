@@ -6,13 +6,12 @@ import argparse
 import csv
 import io
 import json
-import tempfile
 from pathlib import Path
 
 from vera import audit
 from vera.agent import Agent
 from vera.compare import compare
-from vera.demo import DEMO_CLEANED, DEMO_CSV, DEMO_LATER, DEMO_QUESTIONS, load_demo
+from vera.demo import DEMO_CSV, DEMO_QUESTIONS, load_demo, load_versions
 from vera.planner.baseline import BaselinePlanner
 from vera.session import Session
 
@@ -21,13 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def compared(session: Session) -> dict:
     """The cleaned report against the version sent a week later."""
-    with tempfile.TemporaryDirectory() as folder:
-        reports = []
-        for name, text in (("retail-week-1.csv", DEMO_CLEANED), ("retail-week-2.csv", DEMO_LATER)):
-            path = Path(folder) / name
-            path.write_text(text, encoding="utf-8")
-            reports.append(session.load(path, use_library=False))
-        return compare(session.store, *reports, measure="net", by="store").to_dict()
+    return compare(session.store, *load_versions(session), measure="net", by="store").to_dict()
 
 
 def build(output: Path) -> None:

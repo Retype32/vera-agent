@@ -1,8 +1,20 @@
-import { useState } from "react";
-import { api, ApiError } from "../api";
-import { plural, show } from "../format";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { message, plural, show } from "../format";
 import type { ChangeKind, Comparison, Report } from "../types";
 import { DataTable } from "./DataTable";
+
+const KIND_WORDS: Record<ChangeKind, string> = {
+  new: "new",
+  missing: "missing",
+  changed: "amount changed",
+  moved: "other details changed",
+};
+
+/** The report added before this one with the same columns, else with any. */
+function likelyEarlier(report: Report, others: Report[]): Report | undefined {
+  return [...others].reverse().find((r) => r.profile.fingerprint === report.profile.fingerprint) ?? others.at(-1);
+}
 
 const KINDS: [ChangeKind, string][] = [
   ["new", "New rows"],
@@ -11,23 +23,52 @@ const KINDS: [ChangeKind, string][] = [
   ["moved", "Other details changed"],
 ];
 
+/** A comparison to open with: the walkthrough's two versions, already chosen. */
+export interface Preset {
+  before: string;
+  measure: string;
+  by: string;
+}
+
+interface Props {
+  report: Report;
+  others: Report[];
+  preset?: Preset;
+  onAdd: () => void;
+  onDemo: () => void;
+}
+
 /** Two versions of a report: why the total is not what it was. */
-export function Compare({ report, others }: { report: Report; others: Report[] }) {
+export function Compare({ report, others, preset, onAdd, onDemo }: Props) {
   const columns = report.profile.columns;
-  const [before, setBefore] = useState(others[0]?.id ?? "");
-  const [measure, setMeasure] = useState("");
+  const [before, setBefore] = useState(preset?.before ?? likelyEarlier(report, others)?.id ?? "");
+  const [measure, setMeasure] = useState(preset?.measure ?? "");
   const [key, setKey] = useState("");
   const [second, setSecond] = useState("");
-  const [by, setBy] = useState("");
+  const [by, setBy] = useState(preset?.by ?? "");
   const [result, setResult] = useState<Comparison | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (preset) void run();
+    // Only when the walkthrough opens this comparison; after that the person chooses.
+  }, []);
 
   if (others.length === 0) {
     return (
       <section className="card">
         <h3>What changed since the last version?</h3>
-        <p className="muted">Add the earlier version of this report, and I will match the two row by row.</p>
+        <p className="muted">
+          Add the earlier version of this report. I match the two row by row and name each new, missing and changed row,
+          so that together they explain the change in the total.
+        </p>
+        <div className="actions">
+          <button className="primary" onClick={onAdd}>
+            Add the earlier version
+          </button>
+          <button onClick={onDemo}>See it on two made-up versions</button>
+        </div>
       </section>
     );
   }
@@ -39,7 +80,7 @@ export function Compare({ report, others }: { report: Report; others: Report[] }
       setResult(await api.compare(before, report.id, [key, second].filter(Boolean), measure, by));
     } catch (e) {
       setResult(null);
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(message(e));
     } finally {
       setBusy(false);
     }
@@ -80,6 +121,7 @@ export function Compare({ report, others }: { report: Report; others: Report[] }
             {others.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.file_name}
+                {r.layout.source.table ? ` · table ${r.layout.source.table}` : ""}
               </option>
             ))}
           </select>
@@ -131,16 +173,16 @@ function Outcome({ result }: { result: Comparison }) {
           caption={`${plural(result.changes.length, "row")} matched by ${result.key.join(" and ").replace(/_/g, " ")}`}
           columns={[
             { name: "what" },
-            { name: "row name" },
+            { name: "row" },
             { name: "before", ...amount },
             { name: "now", ...amount },
             { name: "effect", ...amount },
-            { name: "row before" },
-            { name: "row now" },
+            { name: "file row before" },
+            { name: "file row now" },
             { name: "other differences" },
           ]}
           rows={result.changes.map((c) => [
-            c.kind,
+            KIND_WORDS[c.kind],
             c.key.join(" / "),
             c.before,
             c.after,

@@ -30,6 +30,7 @@ DEMO_CLEANED = "".join(line for i, line in enumerate(DEMO_CSV.splitlines(keepend
 DEMO_LATER = (DEMO_CLEANED.replace("Alder,2026-03-02,900.00,20.00,880.00", "Alder,2026-03-02,900.00,120.00,780.00")
               .replace("Cedar,2026-03-03,500.00,5.00,495.00\n", "")
               + "Birch,2026-03-04,1000.00,30.00,970.00\n")
+DEMO_VERSIONS = (("retail-week-1.csv", DEMO_CLEANED), ("retail-week-2.csv", DEMO_LATER))
 DEMO_QUESTIONS = (
     "What is the total sales?",
     "Total net by store",
@@ -39,12 +40,23 @@ DEMO_QUESTIONS = (
 
 
 def load_demo(session: Session) -> Report:
-    """Load one idempotent synthetic report in the existing session, without reading saved profiles."""
-    content = DEMO_CSV.encode("utf-8")
+    """The one synthetic report the walkthrough starts with."""
+    return _load(session, DEMO_FILENAME, DEMO_CSV)
+
+
+def load_versions(session: Session) -> tuple[Report, Report]:
+    """The same synthetic report as sent twice, a week apart: the earlier one, then the later."""
+    earlier, later = (_load(session, name, text) for name, text in DEMO_VERSIONS)
+    return earlier, later
+
+
+def _load(session: Session, name: str, text: str) -> Report:
+    """Load a synthetic report once per session, without reading saved profiles."""
+    content = text.encode("utf-8")
     existing = session.reports.get(report_id(content))
-    if existing is not None and existing.file_name == DEMO_FILENAME:
+    if existing is not None and existing.file_name == name:
         return existing
     with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / DEMO_FILENAME
+        path = Path(folder) / name
         path.write_bytes(content)
         return session.load(path, use_library=False)

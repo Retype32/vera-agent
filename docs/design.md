@@ -299,6 +299,9 @@ cannot emit a plan about a column that is not there.
 * **The real-table benchmark is scored by value, without a judge model.** The dataset's own
   score uses a hosted model. Ours needs nothing but the files, is the same every time, and
   is stricter on extra rows. It is not comparable with published scores.
+* **The page says what a check proved, and no more.** Columns that agree with each other do not
+  show that every row was read; only a total printed in the report does. An investigation that
+  had to choose the amount itself says so, because its steps always find something to run.
 
 ## Next steps, in order
 

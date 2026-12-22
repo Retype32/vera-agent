@@ -127,16 +127,25 @@ def _to_decimal(value: Any) -> Decimal | None:
         return None
 
 
+def _named_measure(report: Report, question: str) -> ColumnProfile | None:
+    """The amount the question names, by its column name, heading, label or a synonym."""
+    q = question.lower()
+    measures = [c for c in report.profile.columns if c.role == "measure"]
+    for m in sorted(measures, key=lambda c: -len(c.label or c.name)):
+        phrases = [m.name.replace("_", " "), m.header.lower(), m.label.lower(), *(s.lower() for s in m.synonyms)]
+        if any(p and re.search(rf"\b{re.escape(p)}\b", q) for p in phrases):
+            return m
+    return None
+
+
 def _pick_target_measure(report: Report, question: str) -> ColumnProfile | None:
     q = question.lower()
     measures = [c for c in report.profile.columns if c.role == "measure"]
     if not measures:
         return None
     # 1. Exact mention of column name, label, or synonym in question.
-    for m in sorted(measures, key=lambda c: -len(c.label or c.name)):
-        phrases = [m.name.replace("_", " "), m.header.lower(), m.label.lower(), *(s.lower() for s in m.synonyms)]
-        if any(p and re.search(rf"\b{re.escape(p)}\b", q) for p in phrases):
-            return m
+    if (named := _named_measure(report, question)) is not None:
+        return named
     # 2. Variance / discrepancy cue -> prefer difference relation target or variance-like column.
     if _VARIANCE_CUE.search(q):
         diff_rel = next((r for r in report.profile.relations if r.kind == "difference"), None)
@@ -251,6 +260,35 @@ def _run_checked_plan(
     )
 
 
+def _leader(step: InvestigationStep) -> str | None:
+    """Who leads a step's result and with what figure, or None when it has no amount to lead by.
+
+    The figure is the one the step was ordered by. Taking the last column instead would put
+    another column's amount under this one's name.
+    """
+    last = (step.plan or {}).get("steps", [{}])[-1]
+    order = (last.get("order_by") or [{}])[0]
+    names = [c["name"] for c in step.columns]
+    amounts = [c["name"] for c in step.columns if c.get("role") == "measure" and c.get("type") in ("int", "decimal")]
+    ranked = order.get("by") if order.get("by") in amounts else None
+    metric = ranked or (amounts[-1] if amounts else None)
+    if metric is None:
+        return None
+    at = names.index(metric)
+    rows = [r for r in step.rows if _to_decimal(r[at]) is not None]
+    if not rows:
+        return None
+    # An unordered result has no leader on its first line, so look for the largest.
+    top = rows[0] if ranked else max(rows, key=lambda r: _to_decimal(r[at]))
+    column = step.columns[at]
+    figure = f"{column.get('label') or metric.replace('_', ' ')} {wording.show(top[at], column['type'])}"
+    if names[0] == "_row":
+        side = "lowest" if order.get("dir") == "asc" else "highest"
+        return f"{len(step.rows)} rows listed; the {side} is file row {top[0]}, with {figure}."
+    who = ", ".join(str(top[i]) for i, name in enumerate(names) if name not in amounts and name != "_row")
+    return f"{who} leads with {figure}." if who else None
+
+
 def _synthesize_conclusion(
     question: str,
     report: Report,
@@ -263,10 +301,9 @@ def _synthesize_conclusion(
     bullets: list[str] = ["### Investigation summary"]
     for s in answered:
         first = s.summary.splitlines()[0] if s.summary else ""
-        if s.rows and len(s.rows) > 1 and len(s.columns) >= 2:
-            top = s.rows[0]
-            top_desc = f"{top[0]} ({top[-1]})" if len(top) >= 2 else str(top[0])
-            bullets.append(f"- **{s.hypothesis}**: led by {top_desc} across {len(s.rows)} groups/rows.")
+        leader = _leader(s) if len(s.rows) > 1 and len(s.columns) >= 2 else None
+        if leader:
+            bullets.append(f"- **{s.hypothesis}**: {leader}")
         elif first:
             bullets.append(f"- **{s.hypothesis}**: {first}")
     if findings:
@@ -540,13 +577,20 @@ def investigate(
 
     # If no LLM drove the loop (or if the first LLM step failed), execute deterministic checked steps.
     answered_count = sum(1 for s in steps if s.status == "answered")
-    if answered_count == 0:
+    by_rules = answered_count == 0
+    if by_rules:
         steps, results = _deterministic_steps(store, report, q_clean, budget, start_step=1)
         answered_count = sum(1 for s in steps if s.status == "answered")
 
     all_source_rows = sorted({r for s in steps for r in s.source_rows})
     if conclusion is None:
         conclusion = _synthesize_conclusion(q_clean, report, steps, findings)
+        chosen = _pick_target_measure(report, q_clean)
+        if by_rules and chosen is not None and _named_measure(report, q_clean) is None:
+            # The playbook always has something to run. Say what it ran on when nobody asked for it.
+            conclusion = (f"Your question names no amount in this report, so I looked at "
+                          f"{chosen.label or chosen.name}. Name another amount to look into that instead.\n\n"
+                          f"{conclusion}")
 
     status = "completed" if answered_count >= min(2, budget) else ("partial" if answered_count > 0 else "cannot_answer")
     return CaseFile(
