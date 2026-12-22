@@ -84,6 +84,47 @@ def render(result: StepResult, profile: Profile | None = None) -> str:
     return "\n".join(lines)
 
 
+_COMPARES = re.compile(r"\b(?:which|whether|compare|compared|who)\b.*?"
+                       r"\b(?:high|low|more|less|great|few|larg|small|big)\w*",
+                       re.IGNORECASE | re.DOTALL)
+_LOWER = re.compile(r"\b(?:low|less|few|small)\w*", re.IGNORECASE)
+
+
+def compare_two(question: str, result: StepResult, words: dict[str, str],
+                profile: Profile | None = None) -> tuple[str, list[str]] | None:
+    """The last step of "which is higher?", when the result holds just the two figures.
+
+    Returns the sentence and the names, winner first. The names are the report's own, or the
+    plan put into words, never what a model called them.
+    """
+    asked = _COMPARES.search(question)
+    if not asked:
+        return None
+
+    def is_figure(column: dict[str, str]) -> bool:
+        known = profile.column(column["name"]) if profile else None
+        return (column["type"] in ("int", "decimal") and column["name"] != "_row"
+                and (known is None or known.role == "measure"))
+
+    figures = [i for i, c in enumerate(result.columns) if is_figure(c)]
+    names = [i for i, c in enumerate(result.columns) if i not in figures and c["name"] != "_row"]
+    if len(result.rows) == 1 and len(figures) == 2:
+        pairs = [(words.get(result.columns[i]["name"]) or _label(result.columns[i]["name"], profile),
+                  result.rows[0][i]) for i in figures]
+    elif len(result.rows) == 2 and len(figures) == 1 and len(names) == 1:
+        pairs = [(str(row[names[0]]), row[figures[0]]) for row in result.rows]
+    else:
+        return None
+    if any(value is None for _, value in pairs) or pairs[0][0] == pairs[1][0]:
+        return None
+    lower = bool(_LOWER.search(asked.group(0)))
+    (first, a), (second, b) = sorted(((n, Decimal(str(v))) for n, v in pairs), key=lambda p: p[1], reverse=not lower)
+    if a == b:
+        return f"{first} and {second} are equal.", []
+    word = "lower" if lower else "higher"
+    return f"{first} is {word} than {second}, by {show(abs(a - b), 'decimal')}.", [first, second]
+
+
 _NUMBER = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
 _SCALED = re.compile(r"(?<![\w.])(-?\d[\d,]*(?:\.\d+)?)([kKmMbB])\b")
 _SCALE_FACTORS = {"k": Decimal("1000"), "m": Decimal("1000000"), "b": Decimal("1000000000")}

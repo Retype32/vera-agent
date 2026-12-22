@@ -100,3 +100,104 @@ def test_a_missing_name_is_listed_once(session, shop):
     bad = plan()
     answer = ask(session, shop, "What are the total sales of “NORTH” and north?", bad, bad, bad, bad)
     assert answer.text.lower().count("north") == 1
+
+
+GROUPS = """Group,Staff,Weekly pay
+Everyone over 16,900,100
+Married,500,60
+Never married,400,40
+"North side, over 16",300,30
+Married,200,20
+Never married,100,10
+"South side, over 16",600,70
+Married,300,40
+Never married,300,30
+"""
+
+
+@pytest.fixture
+def groups(session, tmp_path):
+    path = tmp_path / "groups.csv"
+    path.write_text(GROUPS, encoding="utf-8")
+    return session.load(path)
+
+
+def of_one_name(name):
+    return {"steps": [{"id": "a", "filter": [{"col": "group", "op": "eq", "value": name}],
+                       "measures": [{"fn": "sum", "col": "staff", "as": "n"}]}]}
+
+
+def test_rows_of_one_name_under_different_parts_are_not_added_up(session, groups):
+    answer = ask(session, groups, "How large is the staff that never married?", of_one_name("Never married"))
+    assert answer.status == "clarify"
+    assert "3 rows" in answer.text and "4, 7, 10" in answer.text
+
+
+def test_rows_of_one_name_in_a_list_of_sales_are_added_up(session, tmp_path):
+    path = tmp_path / "list.csv"
+    path.write_text("Store,Sales\nElm,10\nOak,20\nElm,30\nAsh,5\nElm,7\nFir,9\n", encoding="utf-8")
+    plan_ = {"steps": [{"id": "a", "filter": [{"col": "store", "op": "eq", "value": "Elm"}],
+                        "measures": [{"fn": "sum", "col": "sales", "as": "n"}]}]}
+    assert ask(session, session.load(path), "What are the sales of Elm?", plan_).status == "answered"
+
+
+def test_rows_are_not_counted_where_the_report_prints_the_number(session, tmp_path):
+    path = tmp_path / "sizes.csv"
+    path.write_text("Size,Urban homes,Rural homes\n1,4859,5348\n2,9333,6307\n3,6766,3737\n4,3592,1495\n",
+                    encoding="utf-8")
+    report = session.load(path)
+    size = [{"col": "size", "op": "eq", "value": 3}]
+    counted = {"steps": [{"id": "a", "filter": size, "measures": [{"fn": "count", "as": "n"}]}]}
+    read = {"steps": [{"id": "a", "filter": size, "measures": [{"fn": "sum", "col": "urban_homes", "as": "n"}]}]}
+    answer = ask(session, report, "How many urban homes are of size 3?", counted, read)
+    assert [str(c) for c in answer.rows[0]] == ["6766"]
+    assert "urban_homes" in answer.attempts[0].errors[0]["message"]
+    value = ask(session, report, "What is the figure of urban homes at size 3?", counted, read)
+    assert "not for a count" in value.attempts[0].errors[0]["message"]
+
+
+@pytest.mark.parametrize(("question", "note"), [
+    ("Which sold more, North or South?", "North is higher than South, by 10.50."),
+    ("Which sold less, North or South?", "South is lower than North, by 10.50."),
+])
+def test_the_last_step_of_a_comparison_is_done(session, shop, question, note):
+    both = plan(group_by=["store"], filter=[{"col": "store", "op": "in", "value": ["North", "South"]}])
+    answer = ask(session, shop, question, both)
+    assert answer.notes[0] == note
+
+
+def test_two_columns_are_compared_by_the_reports_own_names(session, shop):
+    two = {"steps": [{"id": "a", "filter": NORTH, "measures": [{"fn": "sum", "col": "sales", "as": "wrong_name"},
+                                                               {"fn": "sum", "col": "net", "as": "other"}]}]}
+    answer = ask(session, shop, "Which is higher for North, sales or net?", two)
+    assert answer.notes[0] == "total Sales is higher than total Net, by 10.00."
+
+
+def test_two_names_set_against_each_other_are_not_added(session, shop):
+    pair = [{"col": "store", "op": "in", "value": ["North", "South"]}]
+    answer = ask(session, shop, "Compare North and South: which sold more?", plan(filter=pair),
+                 plan(filter=pair, group_by=["store"]))
+    assert "adds them together" in answer.attempts[0].errors[0]["message"]
+    assert answer.notes[0].startswith("North is higher than South")
+
+
+def test_an_average_is_not_answered_with_a_total(session, shop):
+    answer = ask(session, shop, "What is the average sales of North?", plan(filter=NORTH),
+                 {"steps": [{"id": "a", "filter": NORTH, "measures": [{"fn": "avg", "col": "sales", "as": "mean"}]}]})
+    assert "asks for an average" in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"
+
+
+def test_the_winner_is_given_by_name_as_well_as_by_number(session, tmp_path):
+    path = tmp_path / "staff.csv"
+    path.write_text("Empid,Employee name,Pay\nP1,Ada Moss,10\nP2,Ben Ford,30\nP3,Cy Hale,20\n", encoding="utf-8")
+    top = {"steps": [{"id": "a", "group_by": ["empid"], "measures": [{"fn": "sum", "col": "pay", "as": "n"}],
+                      "order_by": [{"by": "n", "dir": "desc"}], "limit": 1}]}
+    answer = ask(session, session.load(path), "Which employee has the highest pay?", top)
+    assert answer.rows[0][:2] == ["P2", "Ben Ford"]
+
+
+def test_answers_yes_and_no_are_both_amounts(session, tmp_path):
+    path = tmp_path / "votes.csv"
+    path.write_text("Question,Votes yes,Votes no\nA,37,3\nB,40,0\nC,39,1\nD,16,4\nE,12,9\n", encoding="utf-8")
+    assert session.load(path).profile.column("votes_no").role == "measure"

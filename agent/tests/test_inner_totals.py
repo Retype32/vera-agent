@@ -67,12 +67,19 @@ def test_asking_for_the_total_row_itself_works(ask):
     assert ask(REGIONS, "Visits in Midland?", filter=named, measures=_of("sum", "visits")).rows == [[425]]
 
 
-def test_a_named_total_with_other_groups_is_asked_about(ask):
+def test_a_named_total_stands_for_its_groups(ask):
     working = [{"col": "kind", "op": "eq", "value": "Working"}]
     answer = ask(PEOPLE, "How many persons work?", filter=working, measures=_of("sum", "persons"))
-    assert answer.status == "clarify" and "Total" in answer.text and not answer.rows
+    assert answer.rows == [[900]]
+    assert any("Total (row 3)" in note for note in answer.notes)
     only = [*working, {"col": "section", "op": "eq", "value": "Total"}]
     assert ask(PEOPLE, "x", filter=only, measures=_of("sum", "persons")).rows == [[900]]
+
+
+def test_an_average_over_a_named_total_and_its_groups_is_asked_about(ask):
+    working = [{"col": "kind", "op": "eq", "value": "Working"}]
+    answer = ask(PEOPLE, "Average of persons that work?", filter=working, measures=_of("avg", "persons"))
+    assert answer.status == "clarify" and "Total" in answer.text and not answer.rows
 
 
 def test_no_total_is_seen_in_ordinary_rows(tmp_path):

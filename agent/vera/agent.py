@@ -21,19 +21,31 @@ from typing import Any
 
 from vera import answer as wording
 from vera import audit as audits
-from vera import insights
+from vera import insights, links
 from vera.counting import rows_or_things
-from vera.coverage import nameless_winner, overlooked, ranked_amounts
+from vera.coverage import (
+    added_instead_of_compared,
+    counted_for_read,
+    look_alikes,
+    nameless_winner,
+    not_averaged,
+    overlooked,
+    ranked_amounts,
+    with_names,
+)
 from vera.engine import PlanRun, run_plan
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
-from vera.restate import plural, restate
+from vera.restate import measure_words, plural, restate
 from vera.store import Store
 from vera.totals import InnerTotal, inner_totals, keep_apart
 
 #: Times the planner may correct a plan the checker refused.
 MAX_REPAIRS = 2
+_RECONSIDER = ("Every name in the question is in the report, as listed under \"Found in the report\". If one reading "
+               "is clearly the likeliest, reply with its plan: the person is shown how the question was read. If the "
+               "report lacks what is asked for, reply the same again.")
 
 
 @dataclass
@@ -70,6 +82,8 @@ class Answer:
     read_as: str = ""
     #: Visible numeric summary cells bound to the corresponding checked result row and SQL step.
     claims: list[wording.CellClaim] = field(default_factory=list)
+    #: For "which is higher?" over two figures: their names, winner first.
+    compared: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -172,9 +186,12 @@ class Agent:
         wanted = insights.intent(question) if self.managerial else None
         if wanted is not None:
             return self._from_brief(report, question, *wanted, history=history)
+        found = links.find(question, report, self.store) if getattr(self.planner, "takes_links", False) else []
+        reconsidered = False
         for _ in range(1 + self.max_repairs):
             try:
-                proposal = self.planner.propose(question, report, history, feedback)
+                proposal = (self.planner.propose(question, report, history, feedback, found) if found
+                            else self.planner.propose(question, report, history, feedback))
             except ModelError as exc:
                 return Answer("cannot_answer", "The local language model did not answer, so this question was not "
                               f"worked out ({exc}). Check that Ollama is running and ask again.", question,
@@ -184,6 +201,12 @@ class Agent:
                     return self._refused(question, attempts)
                 attempts.append(Attempt(proposal.action, None, proposal.message,
                                         raw=proposal.raw, stats=proposal.stats))
+                if found and not reconsidered and self.max_repairs and proposal.raw is not None \
+                        and proposal.action in ("cannot_answer", "clarify") and not links.missing(question, found):
+                    # The model gave up although every name in the question is in the report.
+                    reconsidered = True
+                    feedback = [{"code": "reconsider", "at": "question", "message": _RECONSIDER}]
+                    continue
                 if proposal.action == "chat":
                     allowed = self._history_allowed(report, question, history)
                     stray = wording.check_figures(proposal.message, [], allowed=allowed, allow_shorthand=True)
@@ -203,6 +226,10 @@ class Agent:
                 status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
                 return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
             run = run_plan(self.store, report, proposal.plan)
+            if run.ok and run.plan:
+                named = with_names(question, run.plan, report, self.store)
+                if named is not run.plan:
+                    run = run_plan(self.store, report, named)
             asked, kept_apart, mixed = run.plan, None, None
             if run.ok:
                 apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
@@ -222,6 +249,7 @@ class Agent:
         result = run.result
         assert result is not None
         which = (rows_or_things(question, run.plan or {}, report) or mixed
+                 or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
                  or nameless_winner(run.plan or {}, report, result.columns, result.rows))
         if which:
             return Answer("clarify", which, question, self.planner.name, plan=asked, attempts=attempts)
@@ -241,6 +269,10 @@ class Agent:
             column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
         notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
+        set_apart = wording.compare_two(question, result, measure_words(run.plan or {"steps": []}, report.profile),
+                                        report.profile)
+        if set_apart:
+            notes.insert(0, set_apart[0])
         unsound = insights.failed_checks(report)
         if unsound:
             notes.append(unsound)
@@ -259,7 +291,7 @@ class Agent:
             columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
             plan=run.plan, attempts=attempts, notes=notes,
             read_as=read_as,
-            claims=wording.summary_claims(result, report.profile),
+            claims=wording.summary_claims(result, report.profile), compared=set_apart[1] if set_apart else [],
             trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
                     "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
                     "truncated": s.truncated} for s in run.steps],
@@ -380,7 +412,10 @@ class Agent:
         if not run.plan or run.result is None:
             return []
         doubts = [w for w in run.warnings if w["code"] == "unused_step"]
-        for found in (ranked_amounts(run.plan, report), overlooked(question, run.plan, report, run.result.rows)):
+        for found in (ranked_amounts(run.plan, report), counted_for_read(question, run.plan, report),
+                      added_instead_of_compared(question, run.plan, report),
+                      not_averaged(question, run.plan, report),
+                      overlooked(question, run.plan, report, run.result.rows)):
             if found:
                 doubts.append(found)
         return doubts

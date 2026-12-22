@@ -147,6 +147,7 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
     ranked = any(s.get("limit") and s.get("order_by") for s in steps)
     changed = deepcopy(plan)
     left_out: dict[int, InnerTotal] = {}
+    read_from: list[InnerTotal] = []
     for at, step in enumerate(steps):
         measures = [m for m in step.get("measures") or [] if m["fn"] != "min" and not m.get("filter")]
         if step.get("from") or not (measures or (ranked and not step.get("measures"))):
@@ -163,6 +164,14 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
             if not inside:
                 continue
             unsure = [t for t in inside if not t.parts or t.several or not set(t.parts) <= set(chosen)]
+            if unsure and not step.get("group_by") and all(m["fn"] == "sum" for m in measures) \
+                    and not any(t.parts for t in unsure):
+                # "Total", "Men" and "Women" each give the figure, and the question names none of
+                # them: the total is the whole that was asked for.
+                changed["steps"][at]["filter"] = [*(step.get("filter") or []),
+                                                  {"col": "_row", "op": "in", "value": sorted(t.row for t in unsure)}]
+                read_from += unsure
+                continue
             if unsure and any(m["fn"] != "max" for m in measures):
                 return plan, None, _ask(unsure)
         if len(inside) > MAX_LEFT_OUT:
@@ -170,9 +179,12 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
         left_out |= {t.row: t for t in inside}
         changed["steps"][at]["filter"] = [*(step.get("filter") or []),
                                           *({"col": "_row", "op": "ne", "value": t.row} for t in inside)]
-    if not left_out:
-        return plan, None, None
-    return changed, f"Left out, because they are totals of other rows: {_list(list(left_out.values()))}.", None
+    notes = []
+    if read_from:
+        notes.append(f"Read from the total the report prints: {_list(read_from)}. The other rows are parts of it.")
+    if left_out:
+        notes.append(f"Left out, because they are totals of other rows: {_list(list(left_out.values()))}.")
+    return (changed, " ".join(notes), None) if notes else (plan, None, None)
 
 
 def _selected(store: Store, report: Report, step: dict[str, Any]) -> dict[int, tuple]:

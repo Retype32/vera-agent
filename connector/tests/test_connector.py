@@ -86,7 +86,7 @@ def test_other_kinds_of_file_and_big_files_are_refused(desk, folder, monkeypatch
 ])
 def test_without_leave_no_plan_lists_rows(desk, step):
     opened = desk.open_report("june.csv")
-    with pytest.raises(Refused, match="does not list rows|one by one|give away|not a usable name|no column 'REF'"):
+    with pytest.raises(Refused, match="does not list rows|one by one|give away|not a usable name|no column 'REF'|cannot be applied"):
         desk.run_plan(opened["report_id"], {"steps": [step]})
 
 

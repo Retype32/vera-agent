@@ -43,7 +43,8 @@ def test_a_plan_is_put_into_words(session, shop, steps, words):
 
 def test_an_answer_says_how_the_question_was_read(session, shop):
     plan = {"steps": [{"id": "a", "filter": [NORTH], "measures": [{"fn": "count", "as": "x"}]}]}
-    answer = Agent(session.store, ScriptedPlanner([Proposal("plan", plan=plan)])).ask(shop, "how much did North sell?")
+    agent = Agent(session.store, ScriptedPlanner([Proposal("plan", plan=plan)]))
+    answer = agent.ask(shop, "how many rows are for North?")
     assert answer.read_as == "number of rows, where Store is North"
     assert show_answer(answer).splitlines()[0] == "Read as: number of rows, where Store is North"
 

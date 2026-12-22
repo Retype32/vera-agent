@@ -592,7 +592,7 @@ impl Checker<'_> {
                     (Func::CountDistinct, Some(_)) => Ty::Int,
                     (Func::Sum, Some(t)) if t.numeric() => t,
                     (Func::Avg | Func::Median, Some(t)) if t.numeric() => Ty::Decimal,
-                    (Func::Min | Func::Max, Some(t)) if t != Ty::Bool => t,
+                    (Func::Min | Func::Max, Some(t)) if t != Ty::Bool && t != Ty::Text => t,
                     (f, Some(t)) => {
                         self.error("bad_op", &here, format!("'{}' cannot be applied to '{}', a {} column.",
                             func_name(f), m.col.as_deref().unwrap_or(""), t.name()));
@@ -1107,17 +1107,27 @@ pub fn json_schema(schema: &Schema, limits: &Limits) -> Value {
         .map(|c| c.name.as_str())
         .collect();
     let name = json!({"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"});
-    let pred = json!({
-        "type": "object",
-        "properties": {
-            "col": {"type": "string"},
-            "op": {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "between", "contains", "starts_with", "is_null", "not_null"]},
-            "value": {}
-        },
-        "required": ["col", "op"],
-        "additionalProperties": false
-    });
-    let mut group_options = vec![json!({"type": "string"})];
+    // A column of the report, or a name a step made. Those are short, so a long column name that
+    // is off by a letter cannot be written.
+    let col = json!({"anyOf": [{"enum": all}, name]});
+    // A small model wrote "ne" without a value where it meant "not empty", so the decoder asks
+    // for the value of every operator that needs one.
+    let single = json!({"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]});
+    let condition = |ops: &[&str], value: Option<Value>| {
+        let mut properties = json!({"col": col, "op": {"enum": ops}});
+        let mut required = vec!["col", "op"];
+        if let Some(value) = value {
+            properties["value"] = value;
+            required.push("value");
+        }
+        json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+    };
+    let pred = json!({"anyOf": [
+        condition(&["eq", "ne", "lt", "le", "gt", "ge", "contains", "starts_with"], Some(single.clone())),
+        condition(&["in", "between"], Some(json!({"type": "array", "items": single, "minItems": 1}))),
+        condition(&["is_null", "not_null"], None),
+    ]});
+    let mut group_options = vec![col.clone()];
     if !dates.is_empty() {
         group_options.push(json!({
             "type": "object",
@@ -1158,7 +1168,7 @@ pub fn json_schema(schema: &Schema, limits: &Limits) -> Value {
                         "filter": {"type": "array", "items": pred},
                         "group_by": {"type": "array", "items": {"anyOf": group_options}},
                         "measures": {"type": "array", "items": {"anyOf": [measure(&["sum", "avg", "min", "max", "count_distinct", "median"], true), measure(&["count"], false)]}},
-                        "select": {"type": "array", "items": {"type": "string"}},
+                        "select": {"type": "array", "items": col},
                         "compute": {"type": "array", "items": {
                             "type": "object",
                             "properties": {
@@ -1172,7 +1182,7 @@ pub fn json_schema(schema: &Schema, limits: &Limits) -> Value {
                         }},
                         "order_by": {"type": "array", "items": {
                             "type": "object",
-                            "properties": {"by": {"type": "string"}, "dir": {"enum": ["asc", "desc"]}},
+                            "properties": {"by": col, "dir": {"enum": ["asc", "desc"]}},
                             "required": ["by"],
                             "additionalProperties": false
                         }},

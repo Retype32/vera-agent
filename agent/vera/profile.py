@@ -226,8 +226,11 @@ def _orient(a: str, b: str, total: str, holds: int, rows: int) -> Relation:
     return Relation("sum", total, [a, b], holds, rows)
 
 
-def _role(column: dict, totalled: set[str], related: set[str]) -> str:
+def _role(column: dict, totalled: set[str], related: set[str], names: set[str] = frozenset()) -> str:
     kind, name = column["type"], column["name"]
+    words = _words(name)
+    if "no" in words and any(_words(other) - {"yes"} == words - {"no"} for other in names if "yes" in _words(other)):
+        words = words - {"no"}  # "Responses: No" beside "Responses: Yes" is an answer, not a number
     non_null, distinct = column["non_null"], column["distinct"]
     if kind in ("date", "datetime"):
         return "date"
@@ -236,7 +239,7 @@ def _role(column: dict, totalled: set[str], related: set[str]) -> str:
     if kind in ("int", "decimal"):
         if name in totalled or name in related or kind == "decimal":
             return "measure"
-        if _words(name) & ID_WORDS or column.get("id_like"):
+        if words & ID_WORDS or column.get("id_like"):
             return "id" if non_null >= 5 and distinct * 10 >= non_null * 9 else "dimension"
         return "measure"
     if non_null >= 5 and distinct * 10 >= non_null * 9:
@@ -260,7 +263,7 @@ def build(store: Store, table: str, layout: dict) -> Profile:
 
     profiles: list[ColumnProfile] = []
     for column in columns:
-        role = _role(column, totalled, related)
+        role = _role(column, totalled, related, {c["name"] for c in columns})
         profile = ColumnProfile(
             name=column["name"], header=column["header"], type=column["type"], role=role,
             non_null=column["non_null"], distinct=column["distinct"], min=column["min"], max=column["max"],

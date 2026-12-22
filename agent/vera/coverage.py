@@ -17,8 +17,9 @@ import re
 from decimal import Decimal
 from typing import Any
 
-from vera.profile import ColumnProfile
+from vera.profile import ID_WORDS, ColumnProfile
 from vera.report import Report
+from vera.store import Store, quote
 
 #: Rows of a result searched for a name.
 MAX_ROWS = 500
@@ -33,7 +34,7 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
            "november", "december")
 _QUARTER = re.compile(r"q[1-4]")
 #: Words that carry no name, also when they are written with a capital or inside quotes.
-_PLAIN = frozenset("""a an and or the of in on at for to by from with without as is are was were be been do does did has
+PLAIN = frozenset("""a an and or the of in on at for to by from with without as is are was were be been do does did has
 have had it its this that these those there their i my we our you your me if not no than then per each every any all
 both what which who whom whose when where why how many much please can could would should give show tell find
 identify calculate compute compare determine provide list state answer table report data dataset sheet file column
@@ -121,7 +122,7 @@ def _named(question: str, report: Report) -> tuple[list[str], list[str]]:
     for column in report.profile.columns:
         for value in column.values or []:
             phrase = rf"(?<!\w){re.escape(value.lower())}(?!\w)"
-            if len(value) >= 4 and value.lower() not in _PLAIN and re.search(phrase, low):
+            if len(value) >= 4 and value.lower() not in PLAIN and re.search(phrase, low):
                 names += _WORD.findall(value)
     numbers = [n.replace(",", "") for n in _NUMBER.findall(text)]
     return list(dict.fromkeys(names)), list(dict.fromkeys(numbers))
@@ -136,7 +137,7 @@ def overlooked(question: str, plan: dict[str, Any], report: Report, rows: list[l
     names, numbers = _named(question, report)
     used = _Used(plan, report, rows)
     missing = [n for n in names
-               if n.lower() not in _PLAIN and not all(w in _PLAIN or used.word(w) for w in _words(n))]
+               if n.lower() not in PLAIN and not all(w in PLAIN or used.word(w) for w in _words(n))]
     missing += [n for n in numbers if not used.number(n)]
     if not missing:
         return None
@@ -150,6 +151,41 @@ def _years(column: ColumnProfile) -> bool:
     """Whole numbers that are all years name a row well, whatever the column is called."""
     return (column.type == "int" and column.min is not None and column.max is not None
             and Decimal(column.min) >= 1800 and Decimal(column.max) <= 2200)
+
+
+_AGAINST = re.compile(r"\b(?:compare|compared|comparison|difference between|versus|vs\.?|which)\b", re.IGNORECASE)
+
+
+def added_instead_of_compared(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """One figure for two names that the question sets against each other."""
+    step = _final(plan)
+    if not _AGAINST.search(question) or step.get("group_by") or step.get("compute") or not step.get("measures"):
+        return None
+    for condition in step.get("filter") or []:
+        values = condition.get("value")
+        column = report.profile.column(condition["col"])
+        if condition["op"] == "in" and len(values) == 2 and column is not None and column.type == "text" \
+                and all(_words(v) & _words(question) for v in values):
+            return _issue("added", f"The question sets \"{values[0]}\" against \"{values[1]}\", and the plan adds them "
+                                   f"together. Group by {condition['col']} so that each has its own figure.")
+    return None
+
+
+_MEAN = re.compile(r"\b(?:average|mean|μέσ\w+)\b", re.IGNORECASE)
+
+
+def not_averaged(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """A total given where the question asks for an average, and the report prints none."""
+    if not _MEAN.search(question):
+        return None
+    used = {str(leaf) for leaf in _leaves(plan["steps"]) if isinstance(leaf, str)}
+    if used & {"avg", "median"} or any(s.get("compute") for s in plan["steps"]) \
+            or any(_MEAN.search(leaf) for leaf in used) \
+            or any(_MEAN.search(f"{c.header} {c.label} {c.name}".replace("_", " ")) for c in report.profile.columns) \
+            or not used & {"sum"}:
+        return None
+    return _issue("not_averaged", "The question asks for an average, and the plan gives a total. Use \"avg\", or "
+                                  "divide with \"compute\".")
 
 
 def ranked_amounts(plan: dict[str, Any], report: Report) -> dict[str, str] | None:
@@ -166,10 +202,104 @@ def ranked_amounts(plan: dict[str, Any], report: Report) -> dict[str, str] | Non
     return None
 
 
+_COUNTS = re.compile(r"\b(?:how many|number of|count|counts|different|distinct|unique|πόσ\w+|αριθμ\w+)\b",
+                     re.IGNORECASE)
+_HOW_MANY = re.compile(r"\b(?:how many|(?:the |total )?number of)\s+(.+)", re.IGNORECASE)
+
+
+def counted_for_read(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """A plan that counts rows where the report prints the number, or where nothing was to be counted.
+
+    "How many urban households are of size 3?" asks for the figure in the column "Urban
+    households". The number of rows of size 3 is one, and looks like an answer.
+    """
+    step = _final(plan)
+    measures = step.get("measures") or []
+    if not measures or any(m["fn"] not in ("count", "count_distinct") for m in measures):
+        return None
+    if not _COUNTS.search(question):
+        return _issue("counted", "The question asks for a value in the report, not for a count of rows. Use \"select\" "
+                                 "or \"sum\" on the column that holds it.")
+    asked = _HOW_MANY.search(question)
+    if not asked or step.get("compute"):
+        return None
+    counted = " ".join(w for w in re.findall(r"[^\W_]+", asked.group(1).lower()) if w not in ("the", "of")) + " "
+    for column in report.profile.columns:
+        heading = " ".join(re.findall(r"[^\W_]+", (column.header or column.name).lower().replace("_", " ")))
+        if column.role == "measure" and " " in heading and counted.startswith(heading + " "):
+            return _issue("counted", f"The report prints this number in the column {column.name}. Use \"sum\" on that "
+                                     "column instead of counting rows.")
+    return None
+
+
+_WHOLE = re.compile(r"\b(?:total|totals|sum|combined|altogether|overall|all|average|mean|together|σύνολο|συνολικ\w+)\b",
+                    re.IGNORECASE)
+
+
+def look_alikes(question: str, plan: dict[str, Any], report: Report, store: Store) -> str | None:
+    """A question to ask back when a figure adds up rows of one name from different parts of a table.
+
+    A published table repeats "Never married" under each group of people. Nothing in the rows
+    themselves says which group, so adding them up mixes the whole with its parts.
+    """
+    step = _final(plan)
+    measures = step.get("measures") or []
+    if step.get("from") or step.get("group_by") or not measures or _WHOLE.search(question) \
+            or not any(m["fn"] in ("sum", "avg") for m in measures):
+        return None
+    named_by = [f for f in step.get("filter") or [] if f["op"] == "eq" and isinstance(f.get("value"), str)]
+    texts = [c.name for c in report.profile.columns if c.role != "measure"]
+    if not named_by or len(named_by) != len(step["filter"]) or any(f["col"] not in texts for f in named_by):
+        return None
+    chosen = ", ".join(quote(n) for n in texts)
+    _, rows = store.query(f"SELECT _row, {chosen} FROM {quote(report.table)} ORDER BY _row")
+    at = {name: i + 1 for i, name in enumerate(texts)}
+    hits = [i for i, row in enumerate(rows) if all(str(row[at[f["col"]]]) == f["value"] for f in named_by)]
+    if not 2 <= len(hits) <= 20 or len({tuple(rows[i][1:]) for i in hits}) != 1:
+        return None
+    # In a list of sales any row may follow any other. In a table with parts the same names follow.
+    label = at[named_by[-1]["col"]]
+    for way in (-1, 1):
+        beside = [rows[i + way][label] for i in hits if 0 <= i + way < len(rows)]
+        if any(b is not None and b != named_by[-1]["value"] and beside.count(b) >= 2 for b in beside):
+            break
+    else:
+        return None
+    where = ", ".join(str(rows[i][0]) for i in hits[:6]) + (", …" if len(hits) > 6 else "")
+    return (f"The report has {len(hits)} rows called \"{named_by[-1]['value']}\" (rows {where}), under different parts "
+            "of the table, and nothing in the rows says which is which. Adding them up would mix them. "
+            "Which part do you mean?")
+
+
+def _final(plan: dict[str, Any]) -> dict[str, Any]:
+    return next((s for s in plan["steps"] if s["id"] == plan.get("answer")), plan["steps"][-1])
+
+
+def with_names(question: str, plan: dict[str, Any], report: Report, store: Store) -> dict[str, Any]:
+    """`plan` with the name beside the number, when a ranking of "which employee?" is by employee number."""
+    if not re.search(r"\b(?:which|who|whose)\b", question, re.IGNORECASE) or len(plan["steps"]) != 1:
+        return plan
+    step = plan["steps"][0]
+    groups = step.get("group_by") or []
+    if not step.get("limit") or len(groups) != 1 or not isinstance(groups[0], str):
+        return plan
+    known = report.profile.column(groups[0])
+    if known is None or not _words(f"{known.header} {known.name}") & ID_WORDS and not known.name.endswith("id"):
+        return plan
+    for column in report.profile.columns:
+        if column.type == "text" and column.name != known.name \
+                and "name" in _words(f"{column.header} {column.name}"):
+            _, rows = store.query(f"SELECT count(DISTINCT {quote(column.name)}) FROM {quote(report.table)} "
+                                  f"GROUP BY {quote(known.name)} ORDER BY 1 DESC LIMIT 1")
+            if rows and rows[0][0] == 1:
+                return {**plan, "steps": [{**step, "group_by": [known.name, column.name]}]}
+    return plan
+
+
 def nameless_winner(plan: dict[str, Any], report: Report, columns: list[dict[str, Any]],
                     rows: list[list[Any]]) -> str | None:
     """A question to ask back when the first of a ranking is a blank cell."""
-    step = next((s for s in plan["steps"] if s["id"] == plan.get("answer")), plan["steps"][-1])
+    step = _final(plan)
     groups = [g for g in step.get("group_by") or [] if isinstance(g, str)]
     if step.get("limit") != 1 or len(rows) != 1 or not groups:
         return None
