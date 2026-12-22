@@ -48,7 +48,7 @@ class InnerTotal:
 
 def _adds_up(total: list[Decimal | None], parts: list[list[Decimal | None]]) -> bool:
     """Whether the parts come to the total in every amount it gives, allowing for printed rounding."""
-    matched, missed, exact = 0, 0, True
+    matched, missed, unsure, exact = 0, 0, 0, True
     given = [i for i, value in enumerate(total) if value is not None]
     for i in given:
         value, cells = total[i], [p[i] for p in parts]
@@ -61,13 +61,18 @@ def _adds_up(total: list[Decimal | None], parts: list[list[Decimal | None]]) -> 
         difference = abs(sum(cells, Decimal(0)) - value)
         # Rounded figures may miss by a unit or two of the last digit, and only if large beside it.
         # The coarsest figure sets the unit: tables print large numbers whole and small ones not.
-        if difference > min(len(parts), 4) * Decimal("0.5") * Decimal(1).scaleb(-places) \
-                or difference * 200 > abs(value):
+        if difference > min(len(parts), 4) * Decimal("0.5") * Decimal(1).scaleb(-places):
             missed += 1
+            continue
+        if difference * 200 > abs(value):
+            # 8 beside 5 and 4: rounding explains it, but so does chance. It speaks neither way.
+            unsure += 1
             continue
         exact &= not difference
         matched += abs(value) >= SMALL
     # Small numbers add up by chance; so does a single column, unless it does so exactly over several rows.
+    if unsure > 2 * matched:
+        return False
     if missed:
         # A total may be printed wrong, or stand over a column that does not add up.
         return matched >= 3 and matched >= 3 * missed
