@@ -132,7 +132,8 @@ class _Reading:
         for column in columns:
             for value in column.values or []:
                 text = str(value).lower().strip()
-                if len(text) < 2 or (text.isdigit() and len(text) < 4):
+                # "Total" is what a question asks for before it is the name of a part of the table.
+                if len(text) < 2 or text in ("total", "totals") or (text.isdigit() and len(text) < 4):
                     continue
                 values.append((text, column, value))
         for text, column, value in sorted(values, key=lambda v: -len(v[0])):

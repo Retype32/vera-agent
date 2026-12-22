@@ -6,6 +6,7 @@
 
 pub mod grid;
 pub mod layout;
+mod panels;
 pub mod plan;
 pub mod solve;
 pub mod values;

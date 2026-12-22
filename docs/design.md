@@ -343,6 +343,14 @@ cannot emit a plan about a column that is not there.
   several columns share one heading, Vera asks which.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
+* **A total ends the table only when nothing under it is more of the same.** A report may print the
+  same rows for men and for women, each block with its total. The reader used to stop at the second
+  total and drop the rest without a word. It now goes on when the rows under a total repeat the rows
+  above it and something names the block: a line above it, a name down the side, or its own first row.
+  Without a name the rows stay out, because two rows called the same could not be told apart, and the
+  reading says which rows were left out. The layout is measured as `panels`.
+* **Where a block is called "Total", a ranking or a count is read from that block.** Over all blocks
+  the whole would be ranked against its parts. The answer says which part of the table it read.
 
 ## Next steps, in order
 

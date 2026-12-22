@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
+use crate::panels;
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -132,18 +133,18 @@ pub fn analyse_file(path: &Path, sheet: Option<&str>) -> Result<Table, String> {
 
 const PLACEHOLDERS: [&str; 8] = ["-", "--", "—", "n/a", "na", "null", "none", "nil"];
 
-fn is_placeholder(cell: &Cell) -> bool {
+pub(crate) fn is_placeholder(cell: &Cell) -> bool {
     matches!(cell, Cell::Text(s) if PLACEHOLDERS.contains(&s.to_ascii_lowercase().as_str()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
+pub(crate) enum Kind {
     Num,
     Date,
     Text,
 }
 
-fn kind_of(cell: &Cell) -> Option<Kind> {
+pub(crate) fn kind_of(cell: &Cell) -> Option<Kind> {
     match read_cell(cell) {
         Reading::Empty => None,
         Reading::Num { .. } => Some(Kind::Num),
@@ -152,7 +153,7 @@ fn kind_of(cell: &Cell) -> Option<Kind> {
     }
 }
 
-fn filled(row: &[Cell]) -> Vec<usize> {
+pub(crate) fn filled(row: &[Cell]) -> Vec<usize> {
     row.iter().enumerate().filter(|(_, c)| !c.is_empty()).map(|(i, _)| i).collect()
 }
 
@@ -382,7 +383,7 @@ fn unique(name: String, taken: &mut HashSet<String>) -> String {
 // ------------------------------------------------------------------ rows --
 
 #[derive(Debug, Clone, PartialEq)]
-enum RowKind {
+pub(crate) enum RowKind {
     Data,
     Total { label: String, grand: bool, group: Option<String> },
     Section(String),
@@ -390,7 +391,7 @@ enum RowKind {
 }
 
 /// Is this label a totals label? Returns (grand total?, the group a subtotal closes).
-fn total_label(text: &str, lone_text: bool) -> Option<(bool, Option<String>)> {
+pub(crate) fn total_label(text: &str, lone_text: bool) -> Option<(bool, Option<String>)> {
     let trimmed = text.trim().trim_end_matches(':').trim();
     let lower = trimmed.to_lowercase();
     const GRAND: [&str; 8] = [
@@ -446,7 +447,7 @@ struct Header {
     texts: Vec<String>,
 }
 
-fn header_text(cell: &Cell) -> String {
+pub(crate) fn header_text(cell: &Cell) -> String {
     cell_text(cell).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -807,24 +808,33 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     // Sort the rows below the header.
     let mut kinds: Vec<RowKind> = Vec::with_capacity(body.len());
     let mut after_grand = false;
-    for (at, row) in &body {
+    let mut passed: HashSet<String> = HashSet::new(); // totals of blocks, with more of the table under them
+    for (i, (at, row)) in body.iter().enumerate() {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
         let all_cells = filled(row);
         let texts: Vec<usize> = all_cells.iter().copied().filter(|&c| kind_of(&row[c]) == Some(Kind::Text)).collect();
-        if after_grand || is_reprint(row, &grid.rows[header.bottom]) {
+        let last_total = !passed.is_empty() && row.iter().find_map(Cell::as_text).is_some_and(|t| total_label(t, true).is_some());
+        if (after_grand && !last_total) || is_reprint(row, &grid.rows[header.bottom]) {
             kinds.push(RowKind::Note);
             continue;
         }
         let first_text = all_cells.first().and_then(|&c| row[c].as_text());
         // "Total" merged down the side of several rows names a group of them.
-        let beside_rows = all_cells.first().is_some_and(|&c| grid.merges.iter().any(|m| m.bottom > m.top && m.covers(*at, c)));
+        let beside_rows = all_cells.first().is_some_and(|&c| grid.merges.iter().any(|m| m.bottom > m.top && m.covers(*at, c)))
+            || panels::names_a_group(&body, i);
         if let Some(label) = first_text.filter(|_| !beside_rows) {
             let numbers = all_cells.iter().any(|&c| kind_of(&row[c]) == Some(Kind::Num));
             if texts.len() <= 2 && (numbers || all_cells.len() == 1) {
                 if let Some((grand, group)) = total_label(label, texts.len() == 1) {
                     if numbers {
                         // Statistics print the total first; what follows it is the data.
-                        after_grand = grand && kinds.contains(&RowKind::Data);
+                        let opened = kinds.iter().position(|k| *k == RowKind::Data);
+                        let named = kinds.iter().take(opened.unwrap_or(0)).any(|k| matches!(k, RowKind::Section(_)));
+                        after_grand = grand && opened.is_some();
+                        if after_grand && panels::go_on(&body, i, named) {
+                            after_grand = false;
+                            passed.insert(label.to_lowercase());
+                        }
                         kinds.push(RowKind::Total { label: label.to_string(), grand, group });
                         continue;
                     }
@@ -839,6 +849,10 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
             kinds.push(RowKind::Note);
         }
     }
+    if !passed.is_empty() {
+        panels::settle(&body, &mut kinds, &passed);
+    }
+    warnings.extend(panels::left_out(&body, &kinds));
     // Section labels count only when they lead the data; otherwise they are notes.
     let first_data = kinds.iter().position(|k| *k == RowKind::Data);
     let first_section = kinds.iter().position(|k| matches!(k, RowKind::Section(_)));
