@@ -46,6 +46,15 @@ under its own regions. Another table gave three times the number of workers, bec
 by race. Both figures came straight from the file. Made-up reports never had this. **Now** a row that is the sum of
 its neighbours is found by arithmetic, kept out of rankings and sums, and named in a note.
 
+## Checked, valid, and about something else
+
+The idea behind Vera is that checking a plan turns wrong answers into declined ones. On real tables the first
+measurement said the opposite: with checked plans a small model was wrong on 19 of 40 questions, and writing SQL
+freely on 8. Asked about two states the table did not list, it made a valid plan about something else. The checker
+had proved that the plan could run, and nobody had asked whether it was about the question. **Now** every name and
+number in the question must appear in the plan or its result. On 40 fresh questions wrong answers went from 9 to 6.
+[The numbers](benchmarks.md#5-real-published-tables) also show what this does not solve.
+
 ## A benchmark that marked its own homework
 
 The first scorer gave a point if the right number appeared anywhere in the answer, and the first retrieval test took

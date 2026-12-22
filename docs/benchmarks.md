@@ -61,4 +61,57 @@ Measured with `vera speed --rows 100000` (see [`docs/memory.md`](memory.md#speed
 - Remember 100,000-row CSV (6.6 MB): **3.3 s** (stored DuckDB file: **2.5 MB**, peak RAM: **236 MB**).
 - Re-ingest unchanged file (SHA-256 skip): **12 ms** | Stored manager's brief: **1.2 ms** | Filtered 100-row slice: **6 ms** | Two-word search: **9 ms** | Checked question query: **7 ms**.
 
-<!-- REAL -->
+## 5. Real published tables
+
+[RealHiTBench](https://huggingface.co/datasets/spzy/RealHiTBench) ([Wu et al., 2025](https://arxiv.org/abs/2506.13405),
+CC BY-NC 4.0) holds hundreds of published tables with headings several rows deep, and questions written by other
+people. `vera eval-tables` asks the 1,205 that have a value to compare; charts, summaries, forecasts and reasoning in
+several hops are left out. The scoring is Vera's own: strict, by value, without a judge model. The tables are fetched
+when needed and never kept here. Measured on 22 December 2026.
+
+**Reading.** 511 of 523 tables were read. That means a table was found, not that every heading was joined correctly.
+
+**Rules only, all 1,205 questions:** 5 right, 3 wrong, 1,166 declined, 31 on tables not read. The rules know the
+report's own column names and little else, so on questions like these they stay silent.
+
+**`qwen3.5:4b` on a processor, 40 questions a time:**
+
+| | right | wrong | declined | not read |
+|---|---:|---:|---:|---:|
+| *Seed 11: looked at while fixing Vera* | | | | |
+| Plans, before the fixes | 8 | 19 | 11 | 2 |
+| Plans, after | 9 | 12 | 17 | 2 |
+| The same model writing SQL freely | 9 | 8 | 21 | 2 |
+| *Seed 23: not looked at until the fixes were final* | | | | |
+| Plans, with inner totals kept apart | 10 | 9 | 20 | 1 |
+| Plans, also checked against the question | 10 | 6 | 23 | 1 |
+| The same model writing SQL freely | 6 | 6 | 27 | 1 |
+
+What this says:
+
+- **It is not good enough on such tables.** On the fresh questions the final version is right on 10 of 40 and wrong on
+  6. With 40 questions the true share of wrong answers can be anywhere from 7% to 29%.
+- **A valid plan is not a right answer.** On seed 11, checked plans were wrong 19 times and unchecked SQL 8 times. The
+  checker proves that a plan can run. It did not ask whether the plan is about the question, and a small model
+  that cannot find a name tends to plan without it.
+- **Two checks came out of that.** Totals printed among their own parts are kept out of rankings and sums, and a plan
+  that leaves out a name or number from the question is sent back, then declined. On the fresh questions the second
+  one took wrong answers from 9 to 6 and cost no right answer. It did cost the rules one of their six.
+- **Against free SQL there is no proven gain yet.** On the fresh questions both were wrong 6 times, and plans were right
+  10 times to 6. Over both sets of 40, plans gave 19 right and 18 wrong, free SQL 15 and 14. These samples are too
+  small to separate the two. What plans do give is a reading of the question that a person can check.
+- **What is still wrong,** read by hand on the fresh questions: rows added up that are parts of each other (twice),
+  counting rows where a printed number was asked for, a heading repeated in the data and read as a row, only one of
+  several small tables on a sheet meant, and an empty figure given as an answer (declined since). On seed 11 some
+  answers held the right figures without the last step, such as both values but not which is higher; they are scored
+  as wrong.
+
+How the "after" rows were made: the plan logged before was offered first, and the model was asked again only when a new
+check sent it back. The seed 23 rows were measured on commits `8fee374` and `f53d8bb`. The free SQL arm on seed 11 was
+stopped by a lack of memory after 34 questions and finished with the other 6 in a second run.
+
+```bash
+scripts/fetch-realhitbench.sh DIR
+vera eval-tables --dir DIR --planner baseline
+vera eval-tables --dir DIR --planner llm --model qwen3.5:4b --sample 40 --seed 23 --arm plan        # or direct-sql
+```

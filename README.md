@@ -31,7 +31,7 @@ query ────► run, and the answer built from the result's own cells    D
 ```
 
 The model sees the column names and some of their values, never the rows as a whole. The idea to test is that
-checking turns wrong answers into declined ones. [How it works](docs/how-it-works.md) ·
+checking turns wrong answers into declined ones; on real tables it does so only in part. [How it works](docs/how-it-works.md) ·
 [Design and decisions](docs/design.md) · [What went wrong on the way](docs/what-went-wrong.md)
 
 ## How well it works
@@ -41,10 +41,11 @@ checking turns wrong answers into declined ones. [How it works](docs/how-it-work
 | 600 questions on made-up reports, rules only | 92.7% | 0.0% | 7.3% |
 | 100 questions on ten other subjects, rules only | 80.0% | 0.0% | 20.0% |
 | 100 made-up pairs of versions, every planted edit found | 100 | 0 | 0 |
-<!-- REAL -->
+| 40 questions by other people on real published tables, `qwen3.5:4b` | 25.0% | 15.0% | 60.0% |
 
 The first two sets were written by the author of Vera, so they show what it does on the layouts and wordings it was
-built for. The last one is the hard one. [All measurements, their limits and how to repeat them](docs/benchmarks.md)
+built for. The last row shows the limit: on hard tables a small model still misreads questions, and a plan that
+passes the checks can answer the wrong one. [All measurements, their limits and how to repeat them](docs/benchmarks.md)
 
 ## Try it
 
