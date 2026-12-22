@@ -89,17 +89,25 @@ report's own column names and little else, so on questions like these they stay 
 | *Seed 41: not looked at until the next round of fixes was final* | | | | |
 | Plans | 17 | 8 | 14 | 1 |
 | The same model writing SQL freely | 9 | 7 | 23 | 1 |
+| *Seed 59: new questions, after one more round of fixes* | | | | |
+| Plans | 11 | 11 | 17 | 1 |
+| The same model writing SQL freely | 6 | 8 | 25 | 1 |
+| *Seed 67: new questions, after a second round* | | | | |
+| Plans | 10 | 18 | 13 | 0 |
+| The same model writing SQL freely | 6 | 9 | 26 | 0 |
 
 What this says:
 
-- **More answers, and not more wrong ones than free SQL.** On the newest fresh questions Vera is right on 17 of 40 and
-  free SQL on 9. Vera was right on every question SQL got right, and on 8 more. A difference that one-sided would come
-  up by chance less than once in a hundred times. Wrong answers are level, 8 and 7.
+- **More right answers than free SQL, and more wrong ones.** Over the last three fresh sets, 121 questions, Vera is
+  right on 38 and wrong on 37; free SQL is right on 21 and wrong on 24. Vera was right on every question SQL got
+  right, and on 17 more. It also answers more often, and half of what it answers here is wrong.
+- **The first of those sets flattered Vera.** Seed 41 gave 17 right and 8 wrong. The next two, asked after two more
+  rounds of fixes meant to cut wrong answers, gave 11 and 11, then 10 and 18. Fixes that stopped 21 of 51 logged wrong
+  answers did not lower the number on new questions. The sets differ, so this does not show that they made it worse.
+- **Some of the wrong ones are a matter of sign.** On seed 67, four have the expected size with a minus in front, such as
+  a fall given as a negative number. The scoring has not been changed for that.
 - **The gain is the whole of Vera, not the plan language alone.** Both sides get the same reading of the table. Free
   SQL then has one try. Vera looks up the question's names first and may correct its plan twice.
-- **It is still not good enough on such tables.** Of 25 answers given, 8 were wrong. With 40 questions, the true
-  share of right answers can be anywhere from 29% to 58%, and of wrong ones from 10% to 35%. On the earlier fresh
-  set 6 were wrong; the sets hold different questions, so neither rise nor fall is shown.
 - **What moved it.** Declines were sorted by cause. The commonest was that the model had not been shown the name it was
   asked about, so the names are now looked up first. The next was two correct figures in two steps that could not be
   combined, so code now joins them. A dash in a column of figures no longer turns it into text.
@@ -114,8 +122,9 @@ How the "after" rows were made: the plan logged before was offered first, and th
 check sent it back. The seed 23 rows were measured on commits `8fee374` and `f53d8bb`. The free SQL arm on seed 11 was
 stopped by a lack of memory after 34 questions and finished with the other 6 in a second run.
 The seed 41 rows were measured on commit `fca2f95`. 44 questions were drawn and the 4 that were also in seeds 7, 11 or 23
-left out. The scoring counts Vera's own sentence "X is higher than Y" as an answer to "which is higher?", which free
-SQL has no way to give; on these 40 questions it decided no result.
+left out. Seed 59 was measured on `4984cf6` (46 drawn, 6 left out) and seed 67 on `7462e14` (46 drawn, 5 left out), in the
+same way. The scoring counts Vera's own sentence "X is higher than Y" as an answer to "which is higher?", which free
+SQL has no way to give; on the seed 41 questions it decided no result.
 
 ```bash
 scripts/fetch-realhitbench.sh DIR

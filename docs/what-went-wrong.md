@@ -54,7 +54,8 @@ freely on 8. Asked about two states the table did not list, it made a valid plan
 had proved that the plan could run, and nobody had asked whether it was about the question. **Now** every name and
 number in the question must appear in the plan or its result. On 40 fresh questions wrong answers went from 9 to 6.
 A later round, on other questions, went after the declined ones and
-brought right answers from 10 to 17 of 40. [The numbers](benchmarks.md#5-real-published-tables) also show what this does not solve.
+brought right answers from 10 to 17 of 40. Two more rounds then gave 11 right and 11 wrong, and 10 right and 18
+wrong, on new questions: fixing the wrong answers one had seen did not lower the number of unseen ones. [The numbers](benchmarks.md#5-real-published-tables) also show what this does not solve.
 
 ## A benchmark that marked its own homework
 
