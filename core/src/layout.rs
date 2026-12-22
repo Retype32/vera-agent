@@ -412,7 +412,7 @@ fn total_label(text: &str, lone_text: bool) -> Option<(bool, Option<String>)> {
     None
 }
 
-fn split_key_value(text: &str) -> Option<(String, String)> {
+pub(crate) fn split_key_value(text: &str) -> Option<(String, String)> {
     let (key, value) = text.split_once(':')?;
     let (key, value) = (key.trim(), value.trim());
     if key.is_empty() || value.is_empty() || key.len() > 40 {
@@ -565,8 +565,7 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
         let labels = filled(row).len();
         let merges = group_merges(grid, r);
         let merged = !merges.is_empty() && (labels >= 2 || merges[0].left > 0);
-        let key_line = |c: &Cell| c.as_text().is_some_and(|t| t.trim_end().ends_with(':') || split_key_value(t).is_some());
-        if labels == 0 || (!merged && row.iter().any(key_line)) {
+        if labels == 0 || (headings::is_key_box(grid, r) && !(merged && has_repeats(&tried))) {
             break;
         }
         let blank_used = (0..row.len()).any(|c| {

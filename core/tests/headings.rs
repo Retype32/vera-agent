@@ -86,3 +86,18 @@ fn a_label_merged_down_its_rows_is_not_part_of_the_heading() {
     );
     assert_eq!((t.layout.header_row, t.rows.len()), (1, 4));
 }
+
+#[test]
+fn a_box_of_key_lines_above_the_table_is_not_part_of_its_heading() {
+    let t = read(
+        "Skipper:,,,Week:,\nR. Holm,,,3 to 9 May,\nDay,Trip,Berth,Fares,Fuel\nMon,1,B2,40,9\nTue,2,B3,55,8\nWed,3,B2,61,7\n",
+        &[(0, 3, 0, 4), (1, 3, 1, 4)],
+    );
+    assert_eq!(heads(&t), ["Day", "Trip", "Berth", "Fares", "Fuel"]);
+    // Where the names repeat, a group that ends in a colon still tells them apart.
+    let t = read(
+        "Berth,Change over:,,Change since:,\n,May,June,May,June\nB1,1,2,3,4\nB2,2,3,4,5\nB3,3,4,5,6\n",
+        &[(0, 1, 0, 2), (0, 3, 0, 4)],
+    );
+    assert_eq!(heads(&t)[1..3], ["Change over: May", "Change over: June"]);
+}

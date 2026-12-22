@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::grid::{Cell, Grid, Merge};
-use crate::layout::{filled, header_text, is_year, kind_of, Kind};
+use crate::layout::{filled, header_text, is_year, kind_of, split_key_value, Kind};
 
 /// Plans take names of up to 64 characters; this leaves room for a number at the end.
 const LONGEST_NAME: usize = 56;
@@ -79,4 +79,16 @@ pub(crate) fn merged_depth(grid: &Grid, at: usize, reach: usize) -> Option<usize
     let clean = (at..=bottom).all(|r| grid.rows.get(r).is_some_and(|row| beside(r).iter().all(|&c| !is_amount(&row[c]))));
     let last_names = beside(bottom).iter().filter(|&&c| !grid.rows[bottom][c].is_empty()).count() >= 2;
     (bottom - at <= reach && bottom + 1 < grid.rows.len() && clean && last_names).then_some(bottom)
+}
+
+/// Is row `at` part of a box of details above the table ("Employee:" over a name) and not a
+/// row of group names? A key ends in a colon or carries its value; the value may stand under it.
+/// One colon in a long row of names is only a name written so.
+pub(crate) fn is_key_box(grid: &Grid, at: usize) -> bool {
+    let ends = |c: &Cell| c.as_text().is_some_and(|t| t.trim_end().ends_with(':'));
+    let key = |c: &Cell| ends(c) || c.as_text().is_some_and(|t| split_key_value(t).is_some());
+    let row = &grid.rows[at];
+    let under = |c: usize| at > 0 && ends(&grid.rows[at - 1][c]);
+    let cols = filled(row);
+    cols.iter().filter(|&&c| key(&row[c]) || under(c)).count() * 3 >= cols.len().max(1)
 }
