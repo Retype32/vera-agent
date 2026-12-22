@@ -265,7 +265,8 @@ cannot emit a plan about a column that is not there.
   is a total, the person is asked. Asking for that row by name still works.
 * **A file may not ask for more than 25 million cells.** A 1.4 KB workbook with one cell in each
   far corner asked for 549 GB. Sheets are now measured cell by cell before they are laid out,
-  and one that is too large is refused with its size and the likely cause.
+  and one that is too large is refused with its size and the likely cause. A workbook that
+  unpacks to more than 1 GB is refused too; it is counted by unpacking, not by the size it states.
 * **A quote that never closes is an error.** Read as one long field, it made every later row
   vanish without a word. An inch mark inside a field (`19" screen`) opens nothing.
 * **A report that contradicts itself says so beside every answer,** not only on the page: an
