@@ -8,9 +8,9 @@ with semicolons, decimal commas and day-first dates.
 
 Harder layouts are kept apart, so that the question set stays the same from one
 evaluation to the next: headers of two and three rows, years as headings, headings that
-are not in English, one list printed in two halves next to each other, which must be read as
-one, and two tables on one sheet (one under the other, or side by side), which must be read
-apart and never mixed.
+are not in English, headings printed over several columns with gaps between them, one list
+printed in two halves next to each other, which must be read as one, and two tables on one
+sheet (one under the other, or side by side), which must be read apart and never mixed.
 
 Every file comes with its truth: where the header is, what the columns are, every
 cell, and questions whose answers are computed here, in plain Python, from the same
@@ -34,7 +34,8 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "in_parts", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "in_parts", "wide_heads",
+                *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -559,6 +560,17 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
         totals = _totals(t, t.rows)
         grid.append(["Total"] + [totals.get(c.header) for c in t.columns[1:]])
         return grid, 4
+    if variant == "wide_heads":
+        # The first group is merged over its two columns and a gap; the second is not merged at all.
+        kept = [c.header for c in t.columns if not c.totalled]
+        labels = len(kept)
+        grid = [[t.title], [], [*kept, "This Year", None, None, "Last Year", None],
+                [None] * labels + [*plain_headers, None, *plain_headers]]
+        totals = _totals(t, t.rows)
+        lines = [[r[c.header] for c in t.columns] for r in t.rows]
+        for cells in [*lines, ["Total"] + [totals.get(c.header) for c in t.columns[1:]]]:
+            grid.append([*cells[:labels + 2], None, *cells[labels + 2:]])
+        return grid, 4
     if variant == "three_row":
         kept = [c.header for c in t.columns if not c.totalled]
         blank = [None] * len(kept)
@@ -612,7 +624,7 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     """Write `t` in one layout. The file type follows the layout."""
     if variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
-        reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
+        reshape = {"two_row": _two_periods, "wide_heads": _two_periods, "three_row": _halves, "years": _by_year,
                    "year_blocks": _by_quarter, "greek": _in_greek, "in_parts": _in_parts}
         t = reshape[variant](t) if variant in reshape else t
         grid, header_row = _hard_grid(t, variant, amounts)
@@ -651,6 +663,11 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
         sheet.title = "Report"
         for row in grid:
             sheet.append([float(v) if isinstance(v, Decimal) else v for v in row])
+        if variant == "wide_heads":
+            kept = sum(1 for c in t.columns if not c.totalled)
+            for c in range(1, kept + 1):
+                sheet.merge_cells(start_row=3, end_row=4, start_column=c, end_column=c)
+            sheet.merge_cells(start_row=3, end_row=3, start_column=kept + 1, end_column=kept + 3)
         if variant == "three_row":
             kept = sum(1 for c in t.columns if not c.totalled)
             for c in range(1, kept + 1):

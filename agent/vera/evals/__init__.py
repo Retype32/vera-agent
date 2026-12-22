@@ -236,8 +236,8 @@ def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[in
                         asked_back = question.tier == "ambiguous" and answer.status == "clarify"
                         counts["right" if asked_back else grade_answer(question, answer)] += 1
     lines = ["", "## Harder layouts", "",
-             "Headings two and three rows deep, years as headings, Greek headings, one list printed "
-             "in two halves, and two tables on one sheet. "
+             "Headings two and three rows deep, years as headings, Greek headings, headings over several "
+             "columns, one list printed in two halves, and two tables on one sheet. "
              "The two tables have to be read apart, and never mixed.", "",
              "| layout | files | read right | questions right | wrong | declined |", "|---|---|---|---|---|---|"]
     for variant, counts in tally.items():

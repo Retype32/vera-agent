@@ -24,7 +24,7 @@ def two_tables(tmp_path):
 
 
 @pytest.mark.parametrize("family", list(synth.FAMILIES))
-@pytest.mark.parametrize("variant", ["two_row", "three_row", "years", "year_blocks", "greek"])
+@pytest.mark.parametrize("variant", ["two_row", "three_row", "years", "year_blocks", "greek", "wide_heads"])
 def test_harder_headings_are_read_right(tmp_path, family, variant):
     written = synth.write(synth.make(family, 3, n=45), variant, tmp_path, "r")
     store = Store()

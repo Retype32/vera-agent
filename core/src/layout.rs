@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
 use crate::halves;
+use crate::shared_heads;
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -482,7 +483,7 @@ fn spread(grid: &Grid, at: usize, below: &[String]) -> Vec<String> {
     let row = &grid.rows[at];
     let exact = !group_merges(grid, at).is_empty();
     let mut group = String::new();
-    (0..row.len())
+    let mut names: Vec<String> = (0..row.len())
         .map(|c| {
             let own = header_text(&row[c]);
             if exact {
@@ -498,7 +499,11 @@ fn spread(grid: &Grid, at: usize, below: &[String]) -> Vec<String> {
             }
             group.clone()
         })
-        .collect()
+        .collect();
+    if exact {
+        shared_heads::carry_on(grid, at, &mut names, below);
+    }
+    names
 }
 
 /// Put group names in front of the names under them.
@@ -554,8 +559,8 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
         // Under yet another row of names, that row's columns are the ones that hold amounts.
         let names_follow = bottom + 2 < grid.rows.len() && is_names(grid, bottom + 2);
         let amounts = cols.iter().any(|&c| {
-            let kinds: Vec<Kind> =
-                grid.rows.iter().skip(bottom + 2).take(40).filter_map(|r| kind_of(&r[c])).collect();
+            let below = grid.rows.iter().skip(bottom + 2).take(40).filter(|r| !is_placeholder(&r[c]));
+            let kinds: Vec<Kind> = below.filter_map(|r| kind_of(&r[c])).collect();
             kinds.iter().filter(|k| **k != Kind::Text).count() * 2 > kinds.len()
         });
         if !counted && (!grouped || !(amounts || names_follow)) {
@@ -599,6 +604,7 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
             break;
         }
     }
+    shared_heads::settle(grid, top, bottom, &mut texts);
     Header { top, bottom, found: at, texts }
 }
 

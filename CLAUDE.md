@@ -38,6 +38,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `core/src/values.rs` | numbers and dates written as text |
 | `core/src/layout.rs` | grid → table: header, columns, types, row kinds, totals |
 | `core/src/halves.rs` | a list printed in halves next to each other, read as one |
+| `core/src/shared_heads.rs` | which columns a heading printed over several of them names |
 | `core/src/plan.rs` | plan types, checker, SQL compiler, JSON Schema |
 | `core/src/solve.rs` | rows that add up to a figure |
 | `agent/vera/profile.py` | roles, relations, checks, remembered corrections |

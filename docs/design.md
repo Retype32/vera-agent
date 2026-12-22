@@ -348,6 +348,11 @@ cannot emit a plan about a column that is not there.
   in ten stands in both halves. The halves are put under each other, a column `Part` says which half
   a row is from, and each half is checked against its own total. The same names on both sides are a
   comparison and stay side by side. The layout is measured as `in_parts`.
+* **A heading over several columns names those that hold data.** A covered column with data takes the
+  heading; an empty one is a gap for the eye and is dropped, or it would look like one more column to
+  choose from. Where a file merges some group names and not others, a name that is not merged goes on
+  over the unnamed cells to its right if the names under it are used in other groups too. The layout
+  is measured as `wide_heads`.
 
 ## Next steps, in order
 
