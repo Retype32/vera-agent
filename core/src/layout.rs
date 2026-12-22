@@ -78,7 +78,7 @@ pub struct TotalRow {
     pub label: String,
     /// For a subtotal, the group it closes ("Rule A Total" → "Rule A").
     pub group: Option<String>,
-    /// File rows of the data rows this subtotal covers (first, last); `None` for a grand total.
+    /// File rows of the data rows this total covers (first, last); `None` for the whole table.
     pub covers: Option<(usize, usize)>,
     /// Numbers printed in the row, by column name.
     pub values: BTreeMap<String, String>,
@@ -937,7 +937,11 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     }
 
     // Section rows, and other names that stand once over their rows, become columns of their own.
-    let parts = section_columns(&kinds, &body);
+    let mut parts = section_columns(&kinds, &body);
+    let at: Vec<usize> = data_at.iter().map(|&i| body[i].0).collect();
+    if let Some(column) = part_column(&lines(&kinds, &body, &source_cols), &cells, &parts) {
+        parts.push(("Part of".to_string(), column));
+    }
 
     // Decide each column's type and write its values.
     let mut columns: Vec<Column> = Vec::new();
@@ -964,6 +968,9 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     let offset = columns.len() - ncols;
 
     // Totals rows, with the numbers they print.
+    let part = columns.iter().position(|c| c.source.is_none() && c.name == "part_of");
+    let row_parts: Vec<Option<String>> = (0..data_at.len()).map(|n| part.and_then(|p| values[p][n].clone())).collect();
+    let opened = sections::opened(&lines(&kinds, &body, &source_cols), &row_parts, &at);
     let mut totals = Vec::new();
     let mut counts = RowCounts { data: data_at.len(), ..RowCounts::default() };
     let mut run_start: Option<usize> = None;
@@ -985,7 +992,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                         printed.insert(names[k].clone(), format_number(value));
                     }
                 }
-                let covers = if *grand { None } else { run_start.zip(run_end) };
+                let covers = opened[i].or(if *grand { None } else { run_start.zip(run_end) });
                 if *grand {
                     counts.total += 1;
                 } else {
@@ -1135,6 +1142,30 @@ fn section_columns(kinds: &[RowKind], body: &[(usize, &Vec<Cell>)]) -> Vec<(Stri
         columns.push(("Subsection".to_string(), subsections));
     }
     columns
+}
+
+/// The part each row belongs to where rows with figures head the rows under them. `cells` holds the
+/// data by column, with names printed once already given to every row of their group.
+fn part_column(lines: &[Line], cells: &[Vec<Cell>], known: &[(String, Vec<Cell>)]) -> Option<Vec<Cell>> {
+    let naming = |column: &&Vec<Cell>| {
+        let names = column.iter().filter(|c| matches!(kind_of(c), Some(Kind::Text | Kind::Date))).count();
+        names * 2 >= column.len() && names * 10 >= column.iter().filter(|c| !c.is_empty()).count() * 9
+    };
+    let names: Vec<&Vec<Cell>> = cells.iter().filter(naming).chain(known.iter().map(|(_, column)| column)).collect();
+    let mut at = 0;
+    let keyed: Vec<Line> = lines
+        .iter()
+        .map(|line| match line {
+            Line::Data { label, .. } => {
+                let texts: Vec<String> = names.iter().map(|column| cell_text(&column[at])).collect();
+                at += 1;
+                Line::Data { label: label.clone(), key: texts.join("\u{1f}").to_lowercase() }
+            }
+            other => other.clone(),
+        })
+        .collect();
+    let found = sections::parts(&keyed)?;
+    Some(found.into_iter().map(|p| p.map_or(Cell::Empty, Cell::Text)).collect())
 }
 
 fn data_rows(body: &[(usize, &Vec<Cell>)], data_at: &[usize]) -> Vec<usize> {

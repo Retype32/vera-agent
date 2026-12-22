@@ -140,6 +140,109 @@ pub fn inside(lines: &[Line], gaps: &[bool]) -> Option<Vec<bool>> {
     (outer.len() >= 2 && !flags[first]).then_some(flags)
 }
 
+/// The part each row of data belongs to, for rows whose names come back, when parts are headed by
+/// rows with figures of their own ("Officers 60", then the posts) or by totals printed first.
+pub fn parts(lines: &[Line]) -> Option<Vec<Option<String>>> {
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    for line in lines {
+        if let Line::Data { key, .. } = line {
+            *times.entry(key).or_default() += 1;
+        }
+    }
+    let again = |line: &Line| matches!(line, Line::Data { key, .. } if times[key.as_str()] > 1);
+    if lines.iter().filter(|l| again(l)).count() < 4 {
+        return None;
+    }
+    let first = lines.iter().position(|l| matches!(l, Line::Data { .. } | Line::Total(_)))?;
+    let totals_lead = matches!(lines[first], Line::Total(_));
+    let opens = |i: usize| match &lines[i] {
+        Line::Data { .. } => !again(&lines[i]),
+        Line::Total(_) => totals_lead,
+        _ => false,
+    };
+    // What comes right under a heading comes under another heading too, or opens the table.
+    let mut under: HashMap<&str, usize> = HashMap::new();
+    for i in 0..lines.len() {
+        if let Line::Data { key, .. } = &lines[i] {
+            if again(&lines[i]) && (i == first || i > 0 && (opens(i - 1) || matches!(lines[i - 1], Line::Section(_)))) {
+                *under.entry(key).or_default() += 1;
+            }
+        }
+    }
+    let mut part: Option<String> = None;
+    let mut heads = 0;
+    let mut seen: HashSet<(Option<String>, &str)> = HashSet::new();
+    let mut found: Vec<Option<String>> = Vec::new();
+    // Rows of the open part whose names do not come back. They are in it if another of its rows follows.
+    let mut waiting: Vec<usize> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        match line {
+            Line::Section(_) => {
+                part = None;
+                waiting.clear();
+            }
+            Line::Total(text) if totals_lead => {
+                part = Some(text.clone());
+                waiting.clear();
+            }
+            Line::Data { label, key } => {
+                if again(line) {
+                    if !seen.insert((part.clone(), key)) {
+                        return None;
+                    }
+                    for n in waiting.drain(..) {
+                        found[n] = part.clone();
+                    }
+                    found.push(part.clone());
+                    continue;
+                }
+                let heads_rows = matches!(lines.get(i + 1), Some(Line::Data { label: next, key })
+                    if next != label && again(&lines[i + 1]) && under.get(key.as_str()).is_some_and(|&n| n > 1));
+                if heads_rows {
+                    part = Some(label.clone());
+                    heads += 1;
+                    waiting.clear();
+                } else {
+                    waiting.push(found.len());
+                }
+                found.push(None);
+            }
+            _ => {}
+        }
+    }
+    // One row under each heading is more likely the last of a group ("Unknown") than a part of the row above.
+    let mut sizes: HashMap<&String, usize> = HashMap::new();
+    for part in found.iter().flatten() {
+        *sizes.entry(part).or_default() += 1;
+    }
+    if sizes.values().filter(|&&n| n > 1).count() * 2 < sizes.len() {
+        return None;
+    }
+    let named: HashSet<&String> = found.iter().flatten().collect();
+    (named.len() >= 2 || (named.len() == 1 && heads == 1)).then_some(found)
+}
+
+/// The file rows (first, last) that a total printed above its rows adds up, for each line, in a table
+/// with more than one part. `parts` and `at` give the part and the place in the grid of each row of data.
+pub fn opened(lines: &[Line], parts: &[Option<String>], at: &[usize]) -> Vec<Option<(usize, usize)>> {
+    let several = lines.iter().filter(|l| matches!(l, Line::Total(_))).count() > 1 || parts.iter().any(Option::is_some);
+    let mut found = vec![None; lines.len()];
+    let mut n = 0;
+    for (i, line) in lines.iter().enumerate() {
+        n += usize::from(matches!(line, Line::Data { .. }));
+        let leads = i == 0 || !matches!(lines[i - 1], Line::Data { .. });
+        if !several || !leads || !matches!(line, Line::Total(_)) {
+            continue;
+        }
+        let run = lines[i + 1..].iter().take_while(|l| matches!(l, Line::Data { .. })).count();
+        let run = (n..n + run).take_while(|&k| parts[k] == parts[n]).count();
+        if run > 0 {
+            found[i] = Some((at[n] + 1, at[n + run - 1] + 1));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use crate::grid::Grid;
@@ -200,6 +303,40 @@ mod tests {
         let t = read("Berth,Boats,Crew\nThousands,,\nPublic,,\nEastquay,50,12\nPrivate,,\nEastquay,35,8\n");
         assert_eq!(values(&t, "section"), ["Public", "Private"]);
         assert!(!has(&t, "subsection"));
+    }
+
+    const HEADED: &str = "Post,Staff,Days\nTotal posts,90,31\nDeck,50,12\nGalley,40,19\nOfficers,60,21\nDeck,33,8\nGalley,27,13\nCadets,30,10\nDeck,17,4\nGalley,13,6\n";
+
+    #[test]
+    fn rows_with_figures_head_the_repeated_rows_under_them() {
+        let t = read(HEADED);
+        assert_eq!(
+            values(&t, "part_of"),
+            ["Total posts", "Total posts", "", "Officers", "Officers", "", "Cadets", "Cadets"]
+        );
+    }
+
+    #[test]
+    fn a_total_above_its_rows_is_checked_against_them_alone() {
+        assert_eq!(read(HEADED).layout.totals[0].covers, Some((3, 4)));
+        // With one part it is the total of the whole table, as before.
+        assert_eq!(read("Post,Staff,Days\nTotal,90,31\nDeck,50,12\nGalley,40,19\n").layout.totals[0].covers, None);
+    }
+
+    #[test]
+    fn a_row_named_once_belongs_to_the_part_around_it() {
+        let t = read(&HEADED.replace("Deck,33,8\n", "Deck,33,8\nBridge,5,2\n"));
+        assert_eq!(values(&t, "part_of")[3..6], ["Officers", "Officers", "Officers"]);
+    }
+
+    #[test]
+    fn names_that_come_back_at_will_have_no_part() {
+        // Deliveries: nothing heads anything.
+        let t = read("Post,Staff,Days\nDeck,5,1\nGalley,4,2\nDeck,3,8\nDeck,7,3\nBridge,1,4\nGalley,7,6\nDeck,1,5\n");
+        assert!(!has(&t, "part_of"));
+        // The last row of each group is not a part of the row above it.
+        let t = read("Post,Staff,Days\nDeck,5,1\nOther,4,2\nHull,3,8\nOther,7,3\nBridge,1,4\nOther,7,6\nMast,1,5\nOther,2,2\n");
+        assert!(!has(&t, "part_of"));
     }
 
     #[test]
