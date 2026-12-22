@@ -42,6 +42,7 @@ from vera.coverage import (
 )
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
+from vera.likenamed import one_of_like_named
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.printed import as_printed
@@ -245,7 +246,9 @@ class Agent:
                     run = run_plan(self.store, report, named)
             asked, kept_apart, mixed = run.plan, None, None
             if run.ok:
-                apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                apart, kept_apart, mixed = one_of_like_named(question, run.plan, report, self.store)
+                if not kept_apart and not mixed:
+                    apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
                 if not kept_apart and not mixed:
                     apart, kept_apart = whole_among(self.store, report, run.plan)
                 if kept_apart:

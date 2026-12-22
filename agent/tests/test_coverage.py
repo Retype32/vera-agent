@@ -105,7 +105,7 @@ def test_a_missing_name_is_listed_once(session, shop):
 GROUPS = """Group,Staff,Weekly pay
 Everyone over 16,900,100
 Married,500,60
-Part time,400,40
+Part time,380,40
 "North side, over 16",300,30
 Married,200,20
 Part time,100,10
