@@ -49,3 +49,22 @@ def test_a_column_of_text_is_never_added_up(ask):
 def test_a_mark_in_place_of_a_figure_is_not_given_as_one(ask):
     answer = ask(MARKED, "How many were cracked in kiln Clay?", filter=[_is("kiln", "Clay")], measures=_sum("cracked"))
     assert answer.status == "cannot_answer"
+
+
+STOCK = "Part,Bin,Short by\nHinge,A4,3\nLatch,B1,0\nBolt,C7,3\nCatch,A9,1\n"
+
+
+@pytest.mark.parametrize(("question", "parts"), [
+    ("What is the part that is short by 3?", ["Hinge", "Bolt"]),
+    ("Give me one part that is short by 3.", ["Hinge"]),
+    ("What is the first part that is short by 3?", ["Hinge"]),
+])
+def test_a_limit_nobody_asked_for_does_not_hide_a_second_match(ask, question, parts):
+    answer = ask(STOCK, question, filter=[_is("short_by", 3)], select=["part"], limit=1)
+    assert [row[-1] for row in answer.rows] == parts
+
+
+def test_the_top_of_an_ordered_list_keeps_its_limit(ask):
+    answer = ask(STOCK, "Which part is short by the most?", select=["part", "short_by"], limit=1,
+                 order_by=[{"by": "short_by", "dir": "desc"}])
+    assert len(answer.rows) == 1
