@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from vera.blocks import blocks
 from vera.coverage import PLAIN
 from vera.report import Report
 from vera.store import Store, plain, quote
@@ -154,7 +155,7 @@ def one_cut(store: Store, report: Report, question: str, found: list[Cut], plan:
 
 
 def recheck(store: Store, report: Report) -> None:
-    """Pass a printed total that every division of the table comes to.
+    """Pass a printed total that every division of the table comes to, or its group of everybody.
 
     All rows together add up to several times that total, which looks like a report that
     contradicts itself. It is the opposite: the total is confirmed once per division.
@@ -163,12 +164,17 @@ def recheck(store: Store, report: Report) -> None:
     if not failed:
         return
     found = cuts(store, report, inner_totals(store, report))
-    if len(found) < 2 or found[0].printed is None:
+    if not found or found[0].printed is None:
         return
+    if len(found) < 2:
+        everybody = [b for made in blocks(store, report) for b in made if b.everybody]
+        if not any(b.head_row == found[0].printed and b.rows & found[0].members for b in everybody):
+            return
     for check in failed:
         if check.subject.endswith(f"(row {found[0].printed})"):
             check.ok = True
-            check.detail = (f"{len(found)} groups of rows each come to it: " + "; ".join(c.shown() for c in found[:4]))
+            groups = "1 group" if len(found) == 1 else f"{len(found)} groups"
+            check.detail = f"{groups} of rows below come to it: " + "; ".join(c.shown() for c in found[:4])
 
 
 def _named(question: str, found: list[Cut]) -> Cut | None:

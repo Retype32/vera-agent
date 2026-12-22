@@ -22,6 +22,7 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights, links
+from vera.blocks import Block, blocks, one_block
 from vera.counting import rows_or_things
 from vera.coverage import (
     added_instead_of_compared,
@@ -138,6 +139,7 @@ class Agent:
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
         self._totals_cache: dict[str, list[InnerTotal]] = {}
+        self._blocks_cache: dict[str, list[list[Block]]] = {}
         self._cuts_cache: dict[str, list[Cut]] = {}
         self._levels_cache: dict[str, dict[int, InnerTotal]] = {}
 
@@ -145,6 +147,11 @@ class Agent:
         if report.id not in self._totals_cache:
             self._totals_cache[report.id] = inner_totals(self.store, report)
         return self._totals_cache[report.id]
+
+    def _blocks_in(self, report: Report) -> list[list[Block]]:
+        if report.id not in self._blocks_cache:
+            self._blocks_cache[report.id] = blocks(self.store, report)
+        return self._blocks_cache[report.id]
 
     def _cuts_in(self, report: Report) -> list[Cut]:
         if report.id not in self._cuts_cache:
@@ -256,9 +263,10 @@ class Agent:
                 named = with_names(question, run.plan, report, self.store)
                 if named is not run.plan:
                     run = run_plan(self.store, report, named)
-            asked, kept_apart, mixed = run.plan, None, None
+            asked, kept_apart, mixed, heads = run.plan, None, None, []
             if run.ok:
-                single, one_way, mixed = one_cut(self.store, report, question, self._cuts_in(report), run.plan,
+                grouped, group_note, heads = one_block(self.store, report, question, self._blocks_in(report), run.plan)
+                single, one_way, mixed = one_cut(self.store, report, question, self._cuts_in(report), grouped,
                                                  ranking=False)
                 apart, kept_apart = single, None
                 if not mixed:
@@ -269,13 +277,13 @@ class Agent:
                     apart, once = one_level(self.store, report, self._levels_in(report), apart)
                     apart, ranked, mixed = one_cut(self.store, report, question, self._cuts_in(report), apart,
                                                    ranking=True)
-                    kept_apart = " ".join(filter(None, (one_way, kept_apart, once, ranked))) or None
+                    kept_apart = " ".join(filter(None, (group_note, one_way, kept_apart, once, ranked))) or None
                 if kept_apart:
                     run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
-                doubts = self._doubts(question, report, run, " ".join(t.question for t in history or []))
+                doubts = self._doubts(question, report, run, " ".join(t.question for t in history or []), heads)
                 if not doubts:
                     break
                 attempts[-1].errors = doubts
@@ -446,7 +454,8 @@ class Agent:
             trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
                     "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
 
-    def _doubts(self, question: str, report: Report, run: PlanRun, earlier: str = "") -> list[dict[str, str]]:
+    def _doubts(self, question: str, report: Report, run: PlanRun, earlier: str = "",
+                heads: list[str] | None = None) -> list[dict[str, str]]:
         """Why a plan that ran may still answer another question than the one asked."""
         if not run.plan or run.result is None:
             return []
@@ -460,7 +469,7 @@ class Agent:
                       invented(f"{question} {earlier}", run.plan, report),
                       over_no_rows(run.plan, report, self.store),
                       left_apart(question, run.plan, report, run.result.rows),
-                      overlooked(question, run.plan, report, run.result.rows)):
+                      overlooked(question, run.plan, report, [*run.result.rows, heads or []])):
             if found:
                 doubts.append(found)
         return doubts

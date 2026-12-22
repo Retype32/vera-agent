@@ -74,7 +74,7 @@ def test_a_group_repeated_for_each_sex_is_read_once(ask):
     band = [{"col": "age_and_group", "op": "eq", "value": "18 to 44 years"}]
     answer = ask(AGES, "Total swimmers taking lessons aged 18 to 44 years?", filter=band, measures=_of("sum", "lessons"))
     assert answer.rows == [[2105]]
-    assert any("18 to 44 years (row 6)" in note for note in answer.notes)
+    assert any("Read from: Total, every swimmer (row 2)" in note for note in answer.notes)
 
 
 def test_all_age_bands_together_count_nobody_twice(ask):
