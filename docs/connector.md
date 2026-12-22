@@ -19,10 +19,20 @@ That is why it is a separate package, off until you install it, and why it retur
 | Totals, counts, totals per group | yes | yes |
 | Whole rows, single references, lists of values | no | yes |
 
-This lowers what is shared. It does not make a report anonymous: a group with one row in it is that row.
+By default a plan is also refused when it would list rows by a way round:
+
+- it picks rows by their number in the file;
+- it puts two or more columns side by side for groups that are mostly a single row;
+- it matches part of a reference, which would spell the reference out in a few counts;
+- it searches for a figure with a tolerance over 1% of it, or over 0.05 for small figures.
+
+This lowers what is shared. It does not make a report anonymous. A group with one row in it is that row, the
+names in a column that repeats can be listed, and many narrow questions together can still rebuild a row. The log
+shows them all.
 
 Every reply is written to `work/logs/connector.jsonl` before it is sent, so you can see what left. The log holds
-report figures: keep it private too.
+report figures: keep it private too. On macOS and Linux a new log can be read only by you. If something goes wrong
+inside Vera, the assistant is told only that, and the reason is in the log.
 
 ## The tools
 
@@ -33,6 +43,9 @@ report figures: keep it private too.
 | `audit_report` | Things worth a look, with their file rows |
 | `find_rows_adding_to` | Which one to four rows come to a figure, such as a shortfall |
 | `read_rows` | Whole rows by number. Offered only with `--show-rows` |
+
+Rows that are totals of other rows, such as a country above its regions, are left out of sums, and the reply says
+which. When they cannot be told apart, the plan is refused and the reason given.
 
 No tool takes SQL. All of them only read. Files outside the folders you name cannot be opened, not even through a
 link inside them, and the reply does not tell whether such a file exists. No network port is opened: the assistant
