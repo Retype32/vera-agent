@@ -5,6 +5,7 @@
 //! * `solve`: find the rows whose amounts add up to a given figure.
 
 pub mod grid;
+mod headings;
 pub mod layout;
 pub mod plan;
 pub mod solve;

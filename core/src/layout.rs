@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
+use crate::headings;
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +172,7 @@ fn marked_amount(cell: &Cell) -> bool {
     let Some(text) = cell.as_text() else { return false };
     let year = text.get(..4).and_then(|y| y.parse::<u32>().ok()).is_some_and(|y| (1900..=2100).contains(&y));
     !year
+        && !headings::is_span(text)
         && text.chars().any(|c| c.is_ascii_digit())
         && !text.chars().any(char::is_alphabetic)
         && text.chars().any(|c| matches!(c, '.' | '*' | '–' | '±' | '%'))
@@ -240,7 +242,7 @@ fn find_header(grid: &Grid) -> Option<(usize, f64)> {
             continue;
         }
         let texts = cols.iter().filter(|&&i| kind_of(&row[i]) == Some(Kind::Text)).count();
-        if texts * 2 < c && !names_periods(grid, r) {
+        if texts * 2 < c && !names_periods(grid, r) && !headings::numbered(row) {
             continue;
         }
         if cols.iter().any(|&i| row[i].as_text().is_some_and(|t| t.chars().count() > 80))
@@ -606,6 +608,7 @@ fn heads_a_table(grid: &Grid, at: usize, end: usize, min_cols: usize, min_rows: 
     let cols = filled(row);
     if cols.len() < min_cols
         || !is_names(grid, at)
+        || cols.iter().filter(|&&c| marked_amount(&row[c])).count() * 2 >= cols.len()
         || row[cols[0]].as_text().is_some_and(|t| t.trim_end().ends_with(':') || total_label(t, false).is_some())
     {
         return false;
@@ -729,10 +732,15 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     if grid.rows.is_empty() || width == 0 {
         return Err(Stop::Other("the file is empty".into()));
     }
+    let lone = headings::lone(grid);
+    // A name and a number right under a lone heading are its first row of data.
     let (header_at, header_confidence) = find_header(grid)
+        .filter(|(at, _)| is_names(grid, *at) || !lone.iter().any(|&r| r + 1 == *at))
+        .or_else(|| lone.first().map(|&r| (r, 0.5)))
         .ok_or_else(|| Stop::Other("no table found: no row looks like a header with rows of data under it".into()))?;
     let header = whole_header(grid, header_at);
-    if let Some(row) = second_table(grid, &header) {
+    let another_lone = lone.get(1).copied().filter(|_| lone[0] == header_at);
+    if let Some(row) = second_table(grid, &header).or(another_lone) {
         let names: Vec<String> = grid.rows[row].iter().map(header_text).collect();
         let message = refusal(
             &format!("one with its header on row {} and another with its header on row {}", header.bottom + 1, row + 1),

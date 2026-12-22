@@ -8,8 +8,8 @@ with semicolons, decimal commas and day-first dates.
 
 Harder layouts are kept apart, so that the question set stays the same from one
 evaluation to the next: headers of two and three rows, years as headings, headings that
-are not in English, and two tables on one sheet (one under the other, or side by side),
-which must be read apart and never mixed.
+are not in English, columns that are numbered, one heading beside a blank corner, and two tables on one
+sheet (one under the other, or side by side), which must be read apart and never mixed.
 
 Every file comes with its truth: where the header is, what the columns are, every
 cell, and questions whose answers are computed here, in plain Python, from the same
@@ -33,7 +33,7 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "numbered", "lone", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -539,6 +539,27 @@ def _in_greek(t: Truth) -> Truth:
     return Truth(t.family, t.title, t.row_label, columns, rows, "Κατάστημα", questions)
 
 
+def _numbered(t: Truth) -> Truth:
+    """`t` as a score sheet: its labels, then columns headed 1 to 6."""
+    labels = [c for c in t.columns if c.type == "text"][:2]
+    columns = labels + [Col(str(n), "int") for n in range(1, 7)]
+    rows = [{c.header: r[c.header] for c in labels} | {str(n): (i * 7 + n * n) % 11 - 2 for n in range(1, 7)}
+            for i, r in enumerate(t.rows)]
+    return Truth(t.family, t.title, t.row_label, columns, rows, t.group, [])
+
+
+def _lone(t: Truth) -> Truth:
+    """`t` summed by group: names down the side with no heading, and one amount with one."""
+    amount = next(c for c in t.columns if c.totalled)
+    sums: dict[str, Decimal] = defaultdict(Decimal)
+    for r in t.rows:
+        sums[r[t.group]] += Decimal(str(r[amount.header]))
+    rows: list[dict[str, Any]] = [{"": name, amount.header: value} for name, value in sums.items()]
+    question = Question(f"What is the total {amount.header.lower().rstrip('.')}?", "direct", "scalar",
+                        sum(sums.values(), Decimal(0)))
+    return Truth(t.family, t.title, "line", [Col("", "text"), Col(amount.header, "decimal")], rows, "", [question])
+
+
 def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[list[Any]], int]:
     """The cells of a harder layout, and the header's 1-based row."""
     if variant == "two_row":
@@ -566,6 +587,10 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
         totals = _totals(t, t.rows)
         return [*grid, ["Total"] + [totals.get(c.header) for c in t.columns[1:]]], 1
     headers = [c.header for c in t.columns]
+    if variant == "numbered":
+        return [[int(h) if h.isdigit() else h for h in headers], *([r[h] for h in headers] for r in t.rows)], 1
+    if variant == "lone":
+        return [[t.title], [None, headers[1]], *([r[h] for h in headers] for r in t.rows)], 2
     first = [headers, *([r[h] for h in headers] for r in t.rows)]
     staff: list[list[Any]] = [["Employee", "Hours", "Rate"]]
     staff += [[name, 30 + i, 15 + i] for i, name in enumerate(STAFF)]
@@ -591,7 +616,7 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     if variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
         reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
-                   "year_blocks": _by_quarter, "greek": _in_greek}
+                   "year_blocks": _by_quarter, "greek": _in_greek, "numbered": _numbered, "lone": _lone}
         t = reshape[variant](t) if variant in reshape else t
         grid, header_row = _hard_grid(t, variant, amounts)
         rows = t.rows

@@ -341,6 +341,10 @@ cannot emit a plan about a column that is not there.
 * **What cannot be worked out is declined, not replaced.** A sum over no rows is not 0. A limit set
   on many columns at once does not count columns. A standard deviation is not an average. When
   several columns share one heading, Vera asks which.
+* **Rows of headings that do not look like one have narrow rules.** Columns numbered 1, 2, 3 after
+  the names, spans such as 4–8, and one heading beside a blank corner. The last is looked for only
+  where nothing else heads the table, and two of them on a sheet are two tables. Before, such a
+  sheet was refused, or its first row of data was taken for the heading.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 
