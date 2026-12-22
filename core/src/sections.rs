@@ -15,6 +15,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::grid::Cell;
+
 /// A line under the header, as far as parts are concerned.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
@@ -50,6 +52,30 @@ pub fn start_late(lines: &[Line], names: &[bool]) -> bool {
         found += 1;
     }
     found >= 2
+}
+
+/// Does the table go on after the total at `body[at]`? It does when rows as full as the ones above
+/// come back under the same names: the total then closes or opens one part, not the report.
+pub fn goes_on(body: &[(usize, &Vec<Cell>)], at: usize, cols: &[usize]) -> bool {
+    if cols.len() < 3 {
+        return false;
+    }
+    let read = |row: &Vec<Cell>| {
+        let full = cols.iter().filter(|&&c| !row[c].is_empty()).count();
+        cols.iter().find_map(|&c| row[c].as_text()).map(|name| (folded(name), full))
+    };
+    let above: Vec<(String, usize)> = body[..at].iter().filter_map(|(_, r)| read(r)).filter(|(_, n)| *n >= 3).collect();
+    let mut widths: Vec<usize> = above.iter().map(|(_, n)| *n).collect();
+    widths.sort_unstable();
+    let Some(&usual) = widths.get(widths.len() / 2) else { return false };
+    let names: HashSet<&str> = above.iter().map(|(name, _)| name.as_str()).collect();
+    let again: HashSet<String> = body[at + 1..]
+        .iter()
+        .filter_map(|(_, r)| read(r))
+        .filter(|(name, full)| full * 5 >= usual * 4 && names.contains(name.as_str()))
+        .map(|(name, _)| name)
+        .collect();
+    again.len() >= 2
 }
 
 /// For each line that is a section, whether it stands inside another one; `None` when all are on
@@ -174,6 +200,16 @@ mod tests {
         let t = read("Berth,Boats,Crew\nThousands,,\nPublic,,\nEastquay,50,12\nPrivate,,\nEastquay,35,8\n");
         assert_eq!(values(&t, "section"), ["Public", "Private"]);
         assert!(!has(&t, "subsection"));
+    }
+
+    #[test]
+    fn a_table_goes_on_after_a_total_when_its_rows_come_back() {
+        let t = read("Post,Staff,Days\nSummer,,\nTotal,90,31\nDeck,50,12\nGalley,40,19\nWinter,,\nTotal,44,20\nDeck,24,9\nGalley,20,11\n");
+        assert_eq!(values(&t, "section"), ["Summer", "Summer", "Winter", "Winter"]);
+        assert_eq!(values(&t, "staff"), ["50", "40", "24", "20"]);
+        // What follows a closing total under other names is still no data.
+        let t = read("Post,Staff,Days\nDeck,50,12\nGalley,40,19\nTotal,90,31\nSigned,1,1\nChecked,2,2\n");
+        assert_eq!(t.rows.len(), 2);
     }
 
 }

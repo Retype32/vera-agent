@@ -808,7 +808,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     // Sort the rows below the header.
     let mut kinds: Vec<RowKind> = Vec::with_capacity(body.len());
     let mut after_grand = false;
-    for (at, row) in &body {
+    for (n, (at, row)) in body.iter().enumerate() {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
         let all_cells = filled(row);
         let texts: Vec<usize> = all_cells.iter().copied().filter(|&c| kind_of(&row[c]) == Some(Kind::Text)).collect();
@@ -825,7 +825,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                 if let Some((grand, group)) = total_label(label, texts.len() == 1) {
                     if numbers {
                         // Statistics print the total first; what follows it is the data.
-                        after_grand = grand && kinds.contains(&RowKind::Data);
+                        after_grand = grand && kinds.contains(&RowKind::Data) && !sections::goes_on(&body, n, &source_cols);
                         kinds.push(RowKind::Total { label: label.to_string(), grand, group });
                         continue;
                     }
