@@ -303,6 +303,26 @@ cannot emit a plan about a column that is not there.
   show that every row was read; only a total printed in the report does. An investigation that
   had to choose the amount itself says so, because its steps always find something to run.
 
+* **The question's names are looked up before the model plans.** On real tables the commonest
+  cause of a decline was that the model never saw the name: the card lists a few values per
+  column, and long headings are shortened. `links.py` searches every text value and heading for
+  the names in the question and hands the model what it found. It is a hint, not an instruction,
+  and the plan is checked as before. When every name was found and the model still declines, it
+  is asked once more.
+* **A dash is not a zero, and not a word either.** "-", "..", "n/a" or "[no data]" in a column of
+  figures used to turn the whole column into text. They are read as blanks, and the report says
+  how many there were.
+* **Rows with one name under different parts of a table are not added up.** A plan that names
+  only "Median" on a sheet with twelve of them is asked back, because nothing in it says which.
+* **A printed total stands for its groups.** When a sum would mix a row called TOTAL with the rows
+  it adds up, the figure is read from that row and the answer says so. An average is still asked back.
+* **Half an answer is sent back.** Two figures where a sum, a difference or a ratio was asked for,
+  a total where an average was asked for, a count of rows where the report prints the number: each
+  has its own message to the model. "Which is higher?" is finished by code from the two figures,
+  in the report's own names.
+* **Long column names cannot be misspelled.** The schema that limits what the model may write now
+  lists the report's columns, and a condition other than "is empty" must have a value.
+
 ## Next steps, in order
 
 1. **A larger real-table run on a GPU.** The model sample was taken on a CPU and is small.

@@ -49,6 +49,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/audit.py` + `sql/rules/` | audit rules that run on roles |
 | `agent/vera/compare.py` | two versions of a report, matched row by row |
 | `agent/vera/counting.py` | "how many": rows, or the things they are about |
+| `agent/vera/links.py` | where the question's names are in the report, found before planning |
 | `agent/vera/coverage.py` | the question's names and numbers must be in the plan |
 | `agent/vera/totals.py` | totals among the rows, kept out of sums and rankings |
 | `connector/` | the tools for an assistant (MCP), a package of its own |
