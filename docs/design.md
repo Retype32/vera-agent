@@ -314,6 +314,9 @@ cannot emit a plan about a column that is not there.
   how many there were.
 * **Rows with one name under different parts of a table are not added up.** A plan that names
   only "Median" on a sheet with twelve of them is asked back, because nothing in it says which.
+  The same goes for headings: "decisions" under "Low", "Medium" and "High" are three columns, and
+  the question has to choose. Offered 71 logged plans whose grade was known, the checks written this
+  round stopped 12 of 32 wrong answers and none of 39 right ones. They were written on those questions.
 * **A printed total stands for its groups.** When a sum would mix a row called TOTAL with the rows
   it adds up, the figure is read from that row and the answer says so. An average is still asked back.
 * **Half an answer is sent back.** Two figures where a sum, a difference or a ratio was asked for,

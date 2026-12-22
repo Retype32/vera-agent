@@ -229,3 +229,25 @@ def test_a_ratio_is_not_left_for_the_reader_to_divide(session, tmp_path):
                      "compute": [{"as": "r", "op": "div", "left": "n", "right": "s"}]}]})
     assert "asks for a ratio" in answer.attempts[0].errors[0]["message"]
     assert answer.status == "answered"
+
+
+HEADED = ("Region,Low decisions made,High decisions made,Total decisions made\nLeeds,5,7,12\nYork,3,9,12\nHull,2,2,4\n"
+          "Bath,6,1,7\n")
+
+
+def decisions(col, name="Leeds"):
+    return {"steps": [{"id": "a", "filter": [{"col": "region", "op": "eq", "value": name}],
+                       "measures": [{"fn": "sum", "col": col, "as": "n"}]}]}
+
+
+def test_one_of_several_headings_with_the_same_ending_is_asked_about(session, tmp_path):
+    path = tmp_path / "decisions.csv"
+    path.write_text(HEADED, encoding="utf-8")
+    report = session.load(path)
+    vague = ask(session, report, "How many decisions made in Leeds?", decisions("low_decisions_made"))
+    assert vague.status == "clarify"
+    assert "High decisions made" in vague.text
+    exact = ask(session, report, "How many low decisions made in Leeds?", decisions("low_decisions_made"))
+    assert exact.status == "answered"
+    whole = ask(session, report, "How many decisions made in Leeds?", decisions("total_decisions_made"))
+    assert whole.status == "answered"

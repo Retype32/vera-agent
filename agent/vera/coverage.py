@@ -272,9 +272,18 @@ def look_alikes(question: str, plan: dict[str, Any], report: Report, store: Stor
     if step.get("from") or step.get("group_by") or not measures or _WHOLE.search(question) \
             or not any(m["fn"] in ("sum", "avg") for m in measures):
         return None
-    named_by = [f for f in step.get("filter") or [] if f["op"] == "eq" and isinstance(f.get("value"), str)]
+    for conditions in ([*(step.get("filter") or []), *(m.get("filter") or [])] for m in measures):
+        found = _repeated(conditions, report, store)
+        if found:
+            return found
+    return None
+
+
+def _repeated(conditions: list[dict[str, Any]], report: Report, store: Store) -> str | None:
+    """The question to ask when these conditions fit rows of one name in several parts of the table."""
+    named_by = [f for f in conditions if f["op"] == "eq" and isinstance(f.get("value"), str)]
     texts = [c.name for c in report.profile.columns if c.role != "measure"]
-    if not named_by or len(named_by) != len(step["filter"]) or any(f["col"] not in texts for f in named_by):
+    if not named_by or len(named_by) != len(conditions) or any(f["col"] not in texts for f in named_by):
         return None
     chosen = ", ".join(quote(n) for n in texts)
     _, rows = store.query(f"SELECT _row, {chosen} FROM {quote(report.table)} ORDER BY _row")
@@ -294,6 +303,33 @@ def look_alikes(question: str, plan: dict[str, Any], report: Report, store: Stor
     return (f"The report has {len(hits)} rows called \"{named_by[-1]['value']}\" (rows {where}), under different parts "
             "of the table, and nothing in the rows says which is which. Adding them up would mix them. "
             "Which part do you mean?")
+
+
+def look_alike_columns(question: str, plan: dict[str, Any], report: Report) -> str | None:
+    """A question to ask back when several headings end alike and the question fits them all.
+
+    "Adverse decisions" may stand under "Low", "Medium" and "High". A plan has to pick one, and
+    the question did not. A column for the whole is taken to be meant when nothing is said.
+    """
+    asked = _words(question)
+    headings = {c.name: _WORD.findall((c.header or "").lower()) for c in report.profile.columns if c.role == "measure"}
+    for measure in _final(plan).get("measures") or []:
+        mine = headings.get(measure.get("col") or "")
+        if not mine:
+            continue
+        for cut in range(1, len(mine) - 1):
+            before, shared = mine[:cut], mine[cut:]
+            if not set(shared) - PLAIN <= asked or not set(shared) - PLAIN:
+                continue
+            if set(before) & asked or set(before) & {"total", "all", "overall", "both"}:
+                break
+            others = [name for name, words in headings.items() if words != mine and words[-len(shared):] == shared
+                      and len(words) == len(mine) and not set(words[:cut]) & asked]
+            if others:
+                listed = [report.profile.column(n).header for n in (measure["col"], *others)][:5]
+                return ("Several columns fit the question: " + ", ".join(f'"{h}"' for h in listed)
+                        + ". Which one do you mean?")
+    return None
 
 
 def _final(plan: dict[str, Any]) -> dict[str, Any]:

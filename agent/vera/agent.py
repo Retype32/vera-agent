@@ -27,6 +27,7 @@ from vera.coverage import (
     added_instead_of_compared,
     counted_for_read,
     left_apart,
+    look_alike_columns,
     look_alikes,
     nameless_winner,
     not_averaged,
@@ -256,6 +257,7 @@ class Agent:
         assert result is not None
         which = (rows_or_things(question, run.plan or {}, report) or mixed
                  or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
+                 or (look_alike_columns(question, run.plan, report) if run.plan else None)
                  or nameless_winner(run.plan or {}, report, result.columns, result.rows))
         if which:
             return Answer("clarify", which, question, self.planner.name, plan=asked, attempts=attempts)
