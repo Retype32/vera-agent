@@ -814,6 +814,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     // Sort the rows below the header.
     let mut kinds: Vec<RowKind> = Vec::with_capacity(body.len());
     let mut after_grand = false;
+    let known = std::cell::OnceCell::new();
     let mut passed: HashSet<String> = HashSet::new(); // totals of blocks, with more of the table under them
     for (i, (at, row)) in body.iter().enumerate() {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
@@ -846,7 +847,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                         let opened = kinds.iter().position(|k| *k == RowKind::Data);
                         let named = kinds.iter().take(opened.unwrap_or(0)).any(|k| matches!(k, RowKind::Section(_)));
                         after_grand = grand && opened.is_some();
-                        if after_grand && panels::go_on(&body, i, named) {
+                        if after_grand && panels::go_on(&body, known.get_or_init(|| panels::Known::of(&body)), i, named, !passed.is_empty()) {
                             after_grand = false;
                             passed.insert(label.to_lowercase());
                         }

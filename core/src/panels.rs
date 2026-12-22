@@ -12,6 +12,9 @@ use std::collections::{HashMap, HashSet};
 use crate::grid::Cell;
 use crate::layout::{filled, header_text, is_placeholder, kind_of, total_label, Kind, RowKind};
 
+/// Rows looked at on either side of a later total, so that a file with thousands of them stays quick.
+const NEARBY: usize = 500;
+
 /// A row that is not blank, with its place in the grid.
 pub(crate) type Line<'a> = (usize, &'a Vec<Cell>);
 
@@ -44,6 +47,30 @@ fn is_full(row: &[Cell], total: &[Cell]) -> bool {
     figures(row) * 2 >= figures(total).max(1) && figures(row) > 0 && !label(row).is_empty()
 }
 
+/// What is compared of each row, worked out once for the whole table.
+pub(crate) struct Known {
+    labels: Vec<String>,
+    figures: Vec<(usize, String)>,
+}
+
+impl Known {
+    pub fn of(body: &[Line]) -> Known {
+        Known {
+            labels: body.iter().map(|(_, r)| label(r)).collect(),
+            figures: body.iter().map(|(_, r)| (figures(r), figures_text(r))).collect(),
+        }
+    }
+
+    /// Name and figures of the rows in `range` that are as full as the total at `at`.
+    fn full(&self, range: std::ops::Range<usize>, at: usize) -> Vec<(&str, &str)> {
+        let need = self.figures[at].0.max(1);
+        range
+            .filter(|&i| self.figures[i].0 > 0 && self.figures[i].0 * 2 >= need && !self.labels[i].is_empty())
+            .map(|i| (self.labels[i].as_str(), self.figures[i].1.as_str()))
+            .collect()
+    }
+}
+
 /// Is the total at `at` printed above the rows it is the total of?
 fn opens(body: &[Line], at: usize) -> bool {
     let (row, total) = body[at];
@@ -52,22 +79,22 @@ fn opens(body: &[Line], at: usize) -> bool {
 }
 
 /// Do the rows after the total at `at` belong to the same table, as another block of it?
-/// `named` says whether the first block has a line with its name above it.
-pub(crate) fn go_on(body: &[Line], at: usize, named: bool) -> bool {
+/// `named` says whether the first block has a line with its name above it. `again` says that the
+/// table went on after an earlier total: then the rows nearby are enough to look at.
+pub(crate) fn go_on(body: &[Line], known: &Known, at: usize, named: bool, again: bool) -> bool {
     let total = body[at].1;
+    let reach = if again { NEARBY } else { body.len() };
     let first_after = if opens(body, at) { at } else { at + 1 };
-    let full = |lines: &[Line]| -> Vec<(String, String)> {
-        lines.iter().filter(|(_, r)| is_full(r, total)).map(|(_, r)| (label(r), figures_text(r))).collect()
-    };
-    let (before, after) = (full(&body[..at]), full(&body[at + 1..]));
-    let known: HashMap<&str, &str> = before.iter().map(|(l, c)| (l.as_str(), c.as_str())).collect();
-    let again: Vec<&(String, String)> = after.iter().filter(|(l, _)| known.contains_key(l.as_str())).collect();
+    let before = known.full(at.saturating_sub(reach)..at, at);
+    let after = known.full(at + 1..body.len().min(at + 1 + reach), at);
+    let earlier: HashMap<&str, &str> = before.into_iter().collect();
+    let repeated: Vec<&(&str, &str)> = after.iter().filter(|(l, _)| earlier.contains_key(l)).collect();
     // The same rows with the same figures are a recap.
-    if after.len() < 2 || (!again.is_empty() && again.iter().all(|(l, c)| known[l.as_str()] == c)) {
+    if after.len() < 2 || (!repeated.is_empty() && repeated.iter().all(|(l, c)| earlier[l] == *c)) {
         return false;
     }
-    let shared = again.len() >= 2 && again.len() * 2 >= after.len();
-    let same_total = after.iter().any(|(l, _)| *l == label(total));
+    let shared = repeated.len() >= 2 && repeated.len() * 2 >= after.len();
+    let same_total = after.iter().any(|(l, _)| *l == known.labels[at]);
     // The line that opens the block: its name, or its first row.
     let above = if first_after == at { at.checked_sub(1) } else { Some(at + 1) };
     if above.is_some_and(|i| is_title(body[i].1)) {
@@ -84,8 +111,7 @@ pub(crate) fn go_on(body: &[Line], at: usize, named: bool) -> bool {
         return true;
     }
     // Labels above the block include the total itself when it closes the block before.
-    let opening = label(body[first_after].1);
-    shared && !body[..first_after].iter().any(|(_, r)| label(r) == opening)
+    shared && !known.labels[first_after.saturating_sub(reach)..first_after].contains(&known.labels[first_after])
 }
 
 /// Once the table is known to go on after a total, every block's total is one: printed above its
