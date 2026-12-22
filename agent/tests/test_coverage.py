@@ -302,3 +302,21 @@ def test_a_standard_deviation_is_not_answered_with_an_average(session, shop):
     answer = ask(session, shop, "What is the standard deviation of sales?", *[mean] * 4)
     assert answer.status == "cannot_answer"
     assert "standard deviation" in answer.text
+
+
+def test_a_number_the_question_never_gave_is_sent_back(session, shop):
+    made_up = [{"col": "sales", "op": "eq", "value": 20}]
+    answer = ask(session, shop, "What are the total sales?", plan(filter=made_up), plan())
+    assert "20" in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"
+
+
+def test_different_values_are_not_counted_where_a_number_is_printed(session, tmp_path):
+    path = tmp_path / "visits.csv"
+    path.write_text("Clinic,Number of visits\nElm,12\nOak,4\nAsh,7\nFir,4\n", encoding="utf-8")
+    one = [{"col": "clinic", "op": "eq", "value": "Oak"}]
+    counted = {"steps": [{"id": "a", "filter": one,
+                          "measures": [{"fn": "count_distinct", "col": "number_of_visits", "as": "n"}]}]}
+    read = {"steps": [{"id": "a", "filter": one, "measures": [{"fn": "sum", "col": "number_of_visits", "as": "n"}]}]}
+    answer = ask(session, session.load(path), "What is the number of visits for Oak?", counted, read)
+    assert answer.rows == [[4]]

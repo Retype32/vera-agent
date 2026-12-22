@@ -47,7 +47,7 @@ from vera.planner.base import Planner, Turn
 from vera.report import Report
 from vera.restate import measure_words, plural, restate
 from vera.store import Store
-from vera.totals import InnerTotal, inner_totals, keep_apart
+from vera.totals import InnerTotal, inner_totals, keep_apart, whole_among
 
 #: Times the planner may correct a plan the checker refused.
 MAX_REPAIRS = 2
@@ -245,6 +245,8 @@ class Agent:
             asked, kept_apart, mixed = run.plan, None, None
             if run.ok:
                 apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                if not kept_apart and not mixed:
+                    apart, kept_apart = whole_among(self.store, report, run.plan)
                 if kept_apart:
                     run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
@@ -432,8 +434,8 @@ class Agent:
                       too_fine(question, run.plan, report),
                       not_offered(question, run.plan, report),
                       spread_condition(run.plan, report),
-                      over_no_rows(run.plan, report, self.store),
                       invented(f"{question} {earlier}", run.plan, report),
+                      over_no_rows(run.plan, report, self.store),
                       left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, run.result.rows)):
             if found:

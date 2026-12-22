@@ -232,6 +232,9 @@ def left_apart(question: str, plan: dict[str, Any], report: Report,
                                 f"Finish it with \"compute\" and op \"{op}\".")
 
 
+_NUMBER_WORD = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|twenty|thirty|"
+                          r"forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|half|quarter)\b",
+                          re.IGNORECASE)
 _SAME = ({"women", "woman", "female", "females", "girl", "girls"}, {"men", "man", "male", "males", "boy", "boys"})
 
 
@@ -252,8 +255,15 @@ def invented(question: str, plan: dict[str, Any], report: Report) -> dict[str, s
     asked = _words(question)
     for group in _SAME:
         asked |= group if asked & group else set()
+    figures = {_significant(Decimal(n.replace(",", ""))) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", question)}
     for condition in _conditions(plan):
         column = report.profile.column(condition["col"])
+        if column is not None and column.role == "measure" and not _years(column) and not _NUMBER_WORD.search(question):
+            for value in condition["value"] if isinstance(condition.get("value"), list) else [condition.get("value")]:
+                number = re.fullmatch(r"-?\d+(?:\.\d+)?", str(value))
+                if number and Decimal(str(value)) != 0 and _significant(abs(Decimal(str(value)))) not in figures:
+                    return _issue("invented", f"The plan looks only at rows where {condition['col']} is compared with "
+                                              f"{value}, a number the question does not give. Leave it out.")
         if condition["op"] not in ("eq", "in") or column is None or column.type != "text":
             continue
         for value in condition["value"] if isinstance(condition["value"], list) else [condition["value"]]:
@@ -339,6 +349,9 @@ _COUNTS = re.compile(r"\b(?:how many|number of|count|counts|different|distinct|u
 _HOW_MANY = re.compile(r"\b(?:how many|(?:the |total )?number of)\s+(.+)", re.IGNORECASE)
 
 
+_DISTINCT = re.compile(r"\b(?:different|distinct|unique)\b", re.IGNORECASE)
+
+
 def counted_for_read(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
     """A plan that counts rows where the report prints the number, or where nothing was to be counted.
 
@@ -352,6 +365,13 @@ def counted_for_read(question: str, plan: dict[str, Any], report: Report) -> dic
     if not _COUNTS.search(question):
         return _issue("counted", "The question asks for a value in the report, not for a count of rows. Use \"select\" "
                                  "or \"sum\" on the column that holds it.")
+    for measure in measures:
+        column = report.profile.column(measure.get("col") or "")
+        if measure["fn"] != "count_distinct" or column is None or _DISTINCT.search(question):
+            continue
+        if re.match(r"\W*(?:number|no\.?) of\b", (column.header or column.name.replace("_", " ")).lower()):
+            return _issue("counted", f"The column {column.name} already holds a number. Use \"select\" or \"sum\" on "
+                                     "it instead of counting its different values.")
     asked = _HOW_MANY.search(question)
     if not asked or step.get("compute"):
         return None

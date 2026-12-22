@@ -327,6 +327,20 @@ cannot emit a plan about a column that is not there.
   works out two figures in two steps cannot subtract them in a third. On real tables this was the
   commonest decline left after the name lookup. `join.py` writes the same figures as one step,
   each with its own filter, and the checker sees the result like any other plan.
+* **A year printed once heads the rows under it.** Years in the first column are filled down like
+  names, and only there, because in another column a number like 2000 may be an amount. The layout
+  is measured as `year_blocks`.
+* **The whole is also looked for among the rows a question picks out.** A table may list its years
+  first and every quarter after them. The year is then nowhere near its parts. When one of at least
+  four chosen rows is exactly the sum of the others, and has a blank where they have a name or
+  is 1,000 or more, it is read alone or left out of its group, and the answer says which row.
+* **A condition must come from the question.** The same goes for a limit on an amount. A small model that cannot find a name sometimes takes a
+  neighbour that is there. Where no word of a filtered name is in the question or in the
+  conversation before it, the plan is sent back. Synonyms the check does not know cost a retry and
+  sometimes an answer.
+* **What cannot be worked out is declined, not replaced.** A sum over no rows is not 0. A limit set
+  on many columns at once does not count columns. A standard deviation is not an average. When
+  several columns share one heading, Vera asks which.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 
