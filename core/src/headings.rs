@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::grid::{Cell, Grid, Merge};
-use crate::layout::{filled, header_text, is_year, kind_of, split_key_value, Kind};
+use crate::layout::{filled, header_text, is_names, is_year, kind_of, split_key_value, Kind};
 use crate::values::{read_cell, Reading};
 
 /// Plans take names of up to 64 characters; this leaves room for a number at the end.
@@ -182,6 +182,47 @@ pub(crate) fn label_under_periods(grid: &Grid, bottom: usize) -> Option<usize> {
     (PERIODS.contains(&word.trim_end_matches(':')) && across && words && filled(next).len() == 1
         && label.chars().count() <= 60 && split_key_value(label).is_none())
     .then_some(c)
+}
+
+/// The first row of data when the row taken for the header is itself one: it holds an amount
+/// over a column of amounts. The table then has no heading, and that row must not be lost.
+pub(crate) fn first_row_without_heading(grid: &Grid, at: usize) -> Option<usize> {
+    let amounts = |r: usize| filled(&grid.rows[r]).into_iter().filter(|&c| is_amount(&grid.rows[r][c])).collect::<Vec<_>>();
+    let cols = amounts(at);
+    let under = |c: usize| {
+        let kinds: Vec<Kind> = grid.rows.iter().skip(at + 1).take(40).filter_map(|r| kind_of(&r[c])).collect();
+        kinds.iter().filter(|k| **k == Kind::Num).count() * 2 > kinds.len()
+    };
+    let climbing = cols.len() >= 2 && cols.windows(2).all(|w| number(&grid.rows[at][w[0]]) < number(&grid.rows[at][w[1]]));
+    if is_names(grid, at) || cols.is_empty() || climbing || !cols.iter().any(|&c| under(c)) {
+        return None;
+    }
+    let like = |r: usize| amounts(r).iter().any(|c| cols.contains(c)) && filled(&grid.rows[r]).len() >= 2;
+    Some((0..at).rev().take_while(|&r| like(r)).last().unwrap_or(at))
+}
+
+/// The row of names above a row of data that was taken for the header, across blank rows,
+/// section labels and other rows of data. Long names, or a first row of data with words in
+/// it, can hide it from the search. The names have to stand over the amounts.
+pub(crate) fn heading_above(grid: &Grid, body: usize) -> Option<usize> {
+    let row = &grid.rows[body];
+    let cols: Vec<usize> = filled(row).into_iter().filter(|&c| is_amount(&row[c])).collect();
+    let data = |r: usize| {
+        let there = filled(&grid.rows[r]);
+        there.len() < 2 || there.iter().any(|&c| is_amount(&grid.rows[r][c]))
+    };
+    let at = (0..body).rev().find(|&r| !data(r))?;
+    let over: Vec<String> = cols.iter().map(|&c| header_text(&grid.rows[at][c])).filter(|t| !t.is_empty()).collect();
+    let different = over.iter().collect::<HashSet<_>>().len();
+    let near = cols.len() >= 2 || at + 1 == body;
+    (near && !is_key_box(grid, at) && over.len() * 2 >= cols.len() && different * 2 >= over.len()).then_some(at)
+}
+
+fn number(cell: &Cell) -> Option<f64> {
+    match read_cell(cell) {
+        Reading::Num { value, .. } => Some(value),
+        _ => None,
+    }
 }
 
 /// Does a group of the row above `at` begin at column `c`? Names under one group do not

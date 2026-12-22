@@ -152,6 +152,27 @@ fn the_name_of_the_row_labels_can_stand_under_the_word_for_the_years() {
 }
 
 #[test]
+fn a_table_without_a_heading_keeps_its_first_row() {
+    let t = read("Quay report,\n,\nRopes sold,46\nNets sold,39\nSails sold,52\nOars sold,63\n", &[]);
+    assert_eq!(names(&t), ["column_a", "column_b"]);
+    assert_eq!(t.rows.len(), 4);
+    assert_eq!(t.layout.header_row, 2);
+    assert!(t.layout.warnings.iter().any(|w| w.contains("no heading")), "{:?}", t.layout.warnings);
+    // A label that stands over the figures names them, and rows above the one first taken come back.
+    let t = read(
+        ",,Boats seen\n,EVERY PORT,1010\nHull,1-2 masts high,260\n,3-4 masts high,270\n,5-6 masts high,240\n,7-8 masts high,240\n", &[],
+    );
+    assert_eq!(names(&t), ["column_b", "boats_seen"]);
+    assert_eq!(t.rows.len(), 5);
+    // From the very first row of the sheet.
+    let t = read("Ropes sold,46\nNets sold,39\nSails sold,52\nOars sold,63\n", &[]);
+    assert_eq!((t.layout.header_row, t.rows.len()), (0, 4));
+    // One year among names is a name.
+    let t = read("Berth,Kind,2031\nB1,Sloop,4\nB2,Ketch,5\nB3,Sloop,6\n", &[]);
+    assert_eq!((t.layout.header_row, t.rows.len()), (1, 3));
+}
+
+#[test]
 fn a_name_in_a_middle_row_stops_where_the_next_group_begins() {
     let t = read(
         "Timber,Upper yard,,,Lower yard,,,Order for:\n,,,net,,,net,\n,2031,2032,gain,2031,2032,gain,2026\n\
@@ -164,4 +185,23 @@ fn a_name_in_a_middle_row_stops_where_the_next_group_begins() {
          "Lower yard net gain", "Order for: 2026"]
     );
     assert_eq!((t.layout.header_row, t.rows.len()), (3, 3));
+}
+
+#[test]
+fn a_row_of_withheld_figures_does_not_hide_the_heading_far_above_it() {
+    let mut csv = "Catch by harbour\n\n,,May NOTE,June NOTE,July NOTE,August NOTE,Season\n\nAll harbours,1,900,800,700,600,3000\n\n".to_string();
+    for i in 0..12 {
+        csv += &format!("Port {i},{i},{},{},{},{},{}\n", 10 + i, 20 + i, 30 + i, 40 + i, 90 + i);
+        csv += &format!("Quay {i},{i},c,c,c,c,c\n");
+    }
+    let t = read(&csv.replace("NOTE", &"as landed and weighed at the quay before noon ".repeat(2)), &[]);
+    assert!(heads(&t)[2].starts_with("May as landed") && heads(&t)[6] == "Season", "{:?}", heads(&t));
+    assert_eq!((t.layout.header_row, t.rows.len()), (3, 25));
+}
+
+#[test]
+fn names_right_above_a_first_row_with_a_number_are_its_heading() {
+    let t = read("Crew list,,,,,\nNo.,,Skipper,,,\n1,Holm,Varn,Lowmere,North,Ann\n2,Okell,Rusk,Tarn,South,Bea\n3,Pell,Daunt,Eskby,West,Cy\n", &[]);
+    assert_eq!(t.layout.header_row, 2);
+    assert_eq!((heads(&t)[0], t.rows.len()), ("No.", 3));
 }

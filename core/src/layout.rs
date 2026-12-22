@@ -90,6 +90,7 @@ pub struct Layout {
     pub title: Option<String>,
     pub metadata: Vec<Meta>,
     /// 1-based file row of the header; the lower one when the header takes two rows.
+    /// The row above the data when the table has no header, 0 when that is the first row.
     pub header_row: usize,
     pub header_confidence: f64,
     pub columns: Vec<Column>,
@@ -223,7 +224,7 @@ fn names_periods(grid: &Grid, at: usize) -> bool {
 }
 
 /// A row that can name columns: words, or words and periods, and no amounts.
-fn is_names(grid: &Grid, at: usize) -> bool {
+pub(crate) fn is_names(grid: &Grid, at: usize) -> bool {
     let row = &grid.rows[at];
     let cols = filled(row);
     cols.len() >= 2
@@ -435,6 +436,8 @@ struct Header {
     /// First and last grid rows of the header.
     top: usize,
     bottom: usize,
+    /// First grid row under the header: 0 when the sheet begins with data.
+    body: usize,
     /// The header of each grid column, group first ("2026 Q1 Sales"); empty where there is none.
     texts: Vec<String>,
 }
@@ -594,7 +597,20 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
         bottom += 1;
         texts[c] = header_text(&grid.rows[bottom][c]);
     }
-    Header { top, bottom, texts }
+    Header { top, bottom, body: bottom + 1, texts }
+}
+
+/// The header of a table that has none. A line over the figures alone names them.
+fn no_header(grid: &Grid, body: usize) -> Header {
+    let mut header = Header { top: body, bottom: body.saturating_sub(1), body, texts: vec![String::new(); grid.width()] };
+    let first = filled(&grid.rows[body]).first().copied().unwrap_or(0);
+    if let Some(above) = body.checked_sub(1).map(|r| &grid.rows[r]) {
+        if filled(above).iter().all(|&c| c > first) {
+            header.top = header.bottom;
+            header.texts = above.iter().map(header_text).collect();
+        }
+    }
+    header
 }
 
 // -------------------------------------------------------- a second table --
@@ -730,9 +746,13 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     if grid.rows.is_empty() || width == 0 {
         return Err(Stop::Other("the file is empty".into()));
     }
-    let (header_at, header_confidence) = find_header(grid)
+    let (mut header_at, header_confidence) = find_header(grid)
         .ok_or_else(|| Stop::Other("no table found: no row looks like a header with rows of data under it".into()))?;
-    let header = whole_header(grid, header_at);
+    let mut bare = headings::first_row_without_heading(grid, header_at);
+    if let Some(above) = bare.and_then(|body| headings::heading_above(grid, body)) {
+        (header_at, bare) = (above, None);
+    }
+    let header = bare.map_or_else(|| whole_header(grid, header_at), |body| no_header(grid, body));
     if let Some(row) = second_table(grid, &header) {
         let names: Vec<String> = grid.rows[row].iter().map(header_text).collect();
         let message = refusal(
@@ -746,7 +766,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         .rows
         .iter()
         .enumerate()
-        .skip(header.bottom + 1)
+        .skip(header.body)
         .filter(|(_, row)| !row.iter().all(Cell::is_empty))
         .collect();
     let mut warnings: Vec<String> = Vec::new();
@@ -797,7 +817,12 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
             warnings.push(format!("Columns {} are all headed '{text}'; a question has to say which is meant.", same.join(", ")));
         }
     }
-    if !is_names(grid, header.bottom) && header.bottom == header_at {
+    if let Some(body) = bare {
+        warnings.push(format!(
+            "This table has no heading: row {} is its first row of data. Columns without a name are called by their letter.",
+            body + 1
+        ));
+    } else if !is_names(grid, header.bottom) && header.bottom == header_at {
         warnings.push(format!(
             "Row {} is taken as the header although it has numbers in it. If it is a row of data, this file has no header.",
             header.bottom + 1
@@ -812,7 +837,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
         let all_cells = filled(row);
         let texts: Vec<usize> = all_cells.iter().copied().filter(|&c| kind_of(&row[c]) == Some(Kind::Text)).collect();
-        if after_grand || is_reprint(row, &grid.rows[header.bottom]) {
+        if after_grand || (bare.is_none() && is_reprint(row, &grid.rows[header.bottom])) {
             kinds.push(RowKind::Note);
             continue;
         }
@@ -1075,7 +1100,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
             },
             title,
             metadata,
-            header_row: header.bottom + 1,
+            header_row: header.body,
             header_confidence,
             columns,
             row_counts: counts,
