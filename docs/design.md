@@ -38,7 +38,7 @@ this matters more for audit work than raw coverage does.
 
 | Stage | Where | State |
 |---|---|---|
-| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 144/144 on harder ones (deep, year and Greek headings, two tables on a sheet); 10/10 on held-out domains; 783 of 831 real published tables give a table |
+| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 240/240 on harder ones (deep, year, Greek, numbered and lone headings, figures with stars and decimal commas, two tables on a sheet); 10/10 on held-out domains; 790 of 831 real published tables give a table |
 | Roles and relations | `agent/vera/profile.py` | built; finds `a = b − c`, `a = b + c`, sums of runs, equal columns |
 | Self-check | `profile.check_totals`, relations | built |
 | Remember confirmed readings | `profile.remember / recall` | built; matches by columns, tolerates a missing column |
@@ -353,6 +353,8 @@ cannot emit a plan about a column that is not there.
 * **"Too small to measure" is not a blank.** A column with "<0.001", "low" or "BLQ" stays text and
   its sums are declined. As blanks, those cells would be missing from "which is lowest?", and the
   answer would be wrong.
+* **A file is what its first bytes say, not what its name says.** Old workbooks are saved under
+  .xlsx, and plain text under .xls; both are read. A web page named .xls is refused with what to do.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 

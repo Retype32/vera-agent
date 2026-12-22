@@ -7,8 +7,10 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, Write};
 use std::path::Path;
 
-use calamine::{open_workbook_auto, Data, DataRef, Reader, Sheets, XlsxError};
+use calamine::{open_workbook_auto, Data, DataRef, Reader, Sheets, Xls, Xlsx, XlsxError};
 use chrono::{NaiveDate, NaiveDateTime};
+
+use crate::opening;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -82,9 +84,14 @@ impl Write for Counted {
 }
 
 /// Every workbook is opened here, after its size has been checked.
-fn open_workbook(path: &Path) -> Result<Sheets<BufReader<File>>, String> {
+fn open_workbook(path: &Path, ending: &str) -> Result<Sheets<BufReader<File>>, String> {
     unpacks_within(path, MAX_UNPACKED)?;
-    open_workbook_auto(path).map_err(|e| format!("cannot open workbook: {e}"))
+    let file = || File::open(path).map(BufReader::new).map_err(|e| format!("cannot read file: {e}"));
+    match ending {
+        "xls" => Xls::new(file()?).map(Sheets::Xls).map_err(|e| format!("cannot open workbook: {e}")),
+        "xlsx" => Xlsx::new(file()?).map(Sheets::Xlsx).map_err(|e| format!("cannot open workbook: {e}")),
+        _ => open_workbook_auto(path).map_err(|e| format!("cannot open workbook: {e}")),
+    }
 }
 
 /// Refuse a grid too large to lay out, before any memory is asked for.
@@ -186,12 +193,13 @@ pub struct SheetInfo {
 /// several reports, one per sheet; this is how a caller finds them all.
 pub fn sheets(path: &Path) -> Result<Vec<SheetInfo>, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = opening::true_ending(path, &ext)?;
     if !matches!(ext.as_str(), "xlsx" | "xlsm" | "xls" | "xlsb" | "ods") {
         let grid = Grid::read(path, None)?;
         let filled = grid.rows.iter().flatten().filter(|c| !c.is_empty()).count();
         return Ok(vec![SheetInfo { name: None, filled }]);
     }
-    let mut book = open_workbook(path)?;
+    let mut book = open_workbook(path, &ext)?;
     let names = book.sheet_names().to_vec();
     Ok(names
         .into_iter()
@@ -250,6 +258,7 @@ impl Grid {
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        let ext = opening::true_ending(path, &ext)?;
         match ext.as_str() {
             "csv" | "tsv" | "txt" => {
                 if let Some(wanted) = sheet {
@@ -266,7 +275,7 @@ impl Grid {
     }
 
     fn read_workbook(path: &Path, sheet: Option<&str>, ext: &str) -> Result<Grid, String> {
-        let mut book = open_workbook(path)?;
+        let mut book = open_workbook(path, ext)?;
         let names = book.sheet_names().to_vec();
         if names.is_empty() {
             return Err("the workbook has no sheets".into());
@@ -339,12 +348,7 @@ impl Grid {
     }
 
     pub fn from_csv_bytes(bytes: &[u8]) -> Result<Grid, String> {
-        // Excel writes a byte-order mark; Windows exports are often not UTF-8.
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        let text = match std::str::from_utf8(bytes) {
-            Ok(s) => s.to_string(),
-            Err(_) => bytes.iter().map(|&b| b as char).collect(),
-        };
+        let text = opening::decoded(bytes);
         Grid::parse_csv(&text)
     }
 

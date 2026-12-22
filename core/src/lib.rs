@@ -8,6 +8,7 @@ pub mod grid;
 mod headings;
 pub mod layout;
 mod numerals;
+mod opening;
 pub mod plan;
 pub mod solve;
 pub mod values;
