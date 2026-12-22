@@ -403,7 +403,8 @@ class BaselinePlanner:
                 rivals = r.sharing(token)
                 if len(rivals) > 1:
                     return self._which_of(rivals)
-                return Proposal("cannot_answer", message=f"I did not understand \"{token}\" in that question. "
+                return Proposal("cannot_answer", message=f"I do not know \"{r.typed[slice(*word.span())]}\": it is not "
+                                "a column or a value I recognise in this report. "
                                 + self._beyond())
 
         step: dict[str, Any] = {"id": "answer"}

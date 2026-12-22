@@ -3,9 +3,10 @@
 //! Nothing is interpreted here: a cell is what the file says it is. Text that looks
 //! like a number or a date is recognised later, column by column, in `layout`.
 
+use std::io::{Read, Seek};
 use std::path::Path;
 
-use calamine::{open_workbook_auto, Data, Reader, Sheets};
+use calamine::{open_workbook_auto, Data, DataRef, Reader, Sheets, XlsxError};
 use chrono::{NaiveDate, NaiveDateTime};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,97 @@ impl Cell {
     }
 }
 
+/// The most cells a grid may lay out, blanks included. A file of a few kilobytes can place
+/// one cell in each far corner of a sheet and so ask for hundreds of gigabytes.
+const MAX_CELLS: usize = 25_000_000;
+
+/// Refuse a grid too large to lay out, before any memory is asked for.
+fn fits(rows: usize, cols: usize, what: &str) -> Result<(), String> {
+    if rows.saturating_mul(cols) <= MAX_CELLS {
+        return Ok(());
+    }
+    Err(format!(
+        "{what} spreads over {} rows by {} columns, more than Vera can lay out ({} cells at most). \
+         Often a single stray cell far from the table is the cause: delete the empty rows and columns \
+         around the table and save the file again",
+        grouped(rows),
+        grouped(cols),
+        grouped(MAX_CELLS)
+    ))
+}
+
+/// 1048576 as "1,048,576".
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// How many cells of a sheet are filled, and the last row and column they reach, counted
+/// from 1.
+#[derive(Debug, Default)]
+struct Extent {
+    filled: usize,
+    rows: usize,
+    cols: usize,
+}
+
+impl Extent {
+    fn add(&mut self, row: u32, col: u32) {
+        self.filled += 1;
+        self.rows = self.rows.max(row as usize + 1);
+        self.cols = self.cols.max(col as usize + 1);
+    }
+}
+
+/// Measure a sheet without laying it out. The xlsx and xlsb readers hand over one cell at a
+/// time. An xls sheet is at most 65,536 rows by 256 columns, and the ods reader has a limit
+/// of its own, so those two can be read whole.
+fn extent<R: Read + Seek>(book: &mut Sheets<R>, name: &str) -> Result<Extent, String> {
+    let mut found = Extent::default();
+    match book {
+        Sheets::Xlsx(b) => {
+            let mut cells = match b.worksheet_cells_reader(name) {
+                Ok(cells) => cells,
+                // A chart on a sheet of its own holds no cells.
+                Err(XlsxError::NotAWorksheet(_)) => return Ok(found),
+                Err(e) => return Err(e.to_string()),
+            };
+            while let Some(cell) = cells.next_cell().map_err(|e| e.to_string())? {
+                if !matches!(cell.get_value(), DataRef::Empty) {
+                    let (row, col) = cell.get_position();
+                    found.add(row, col);
+                }
+            }
+        }
+        Sheets::Xlsb(b) => {
+            let mut cells = b.worksheet_cells_reader(name).map_err(|e| e.to_string())?;
+            while let Some(cell) = cells.next_cell().map_err(|e| e.to_string())? {
+                if !matches!(cell.get_value(), DataRef::Empty) {
+                    let (row, col) = cell.get_position();
+                    found.add(row, col);
+                }
+            }
+        }
+        _ => {
+            let range = book.worksheet_range(name).map_err(|e| e.to_string())?;
+            let (row0, col0) = range.start().unwrap_or((0, 0));
+            for (r, c, cell) in range.cells() {
+                if !matches!(cell, Data::Empty) {
+                    found.add(row0 + r as u32, col0 + c as u32);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// One sheet of a file and how many cells in it are filled.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SheetInfo {
@@ -53,10 +145,7 @@ pub fn sheets(path: &Path) -> Result<Vec<SheetInfo>, String> {
     Ok(names
         .into_iter()
         .map(|name| {
-            let filled = book
-                .worksheet_range(&name)
-                .map(|r| r.cells().filter(|(_, _, c)| !matches!(c, Data::Empty)).count())
-                .unwrap_or(0);
+            let filled = extent(&mut book, &name).map_or(0, |e| e.filled);
             SheetInfo { name: Some(name), filled }
         })
         .collect())
@@ -94,12 +183,13 @@ impl Grid {
         self.rows.first().map_or(0, Vec::len)
     }
 
-    fn square(mut rows: Vec<Vec<Cell>>, sheet: Option<String>, format: &str) -> Grid {
+    fn square(mut rows: Vec<Vec<Cell>>, sheet: Option<String>, format: &str) -> Result<Grid, String> {
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+        fits(rows.len(), width, "the report")?;
         for row in &mut rows {
             row.resize(width, Cell::Empty);
         }
-        Grid { rows, sheet, format: format.to_string(), merges: Vec::new() }
+        Ok(Grid { rows, sheet, format: format.to_string(), merges: Vec::new() })
     }
 
     /// Read a file, choosing the reader from its extension.
@@ -111,8 +201,11 @@ impl Grid {
             .to_ascii_lowercase();
         match ext.as_str() {
             "csv" | "tsv" | "txt" => {
+                if let Some(wanted) = sheet {
+                    return Err(format!("no sheet named '{wanted}': a .{ext} file is one table without sheets"));
+                }
                 let bytes = std::fs::read(path).map_err(|e| format!("cannot read file: {e}"))?;
-                Ok(Grid::from_csv_bytes(&bytes))
+                Grid::from_csv_bytes(&bytes)
             }
             "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" => Grid::read_workbook(path, sheet, &ext),
             other => Err(format!(
@@ -137,16 +230,16 @@ impl Grid {
                 // The sheet with the most filled cells is taken as the report.
                 let mut best = (names[0].clone(), 0usize);
                 for name in &names {
-                    if let Ok(range) = book.worksheet_range(name) {
-                        let filled = range.cells().filter(|(_, _, c)| !matches!(c, Data::Empty)).count();
-                        if filled > best.1 {
-                            best = (name.clone(), filled);
-                        }
+                    let filled = extent(&mut book, name).map_or(0, |e| e.filled);
+                    if filled > best.1 {
+                        best = (name.clone(), filled);
                     }
                 }
                 best.0
             }
         };
+        let reach = extent(&mut book, &chosen).map_err(|e| format!("cannot read sheet '{chosen}': {e}"))?;
+        fits(reach.rows, reach.cols, &format!("the sheet '{chosen}'"))?;
         let range = book
             .worksheet_range(&chosen)
             .map_err(|e| format!("cannot read sheet '{chosen}': {e}"))?;
@@ -164,7 +257,7 @@ impl Grid {
             Sheets::Xls(b) => b.merge_cells_by_sheet_name(&chosen).unwrap_or_default(),
             _ => Vec::new(),
         };
-        let mut grid = Grid::square(rows, Some(chosen), ext);
+        let mut grid = Grid::square(rows, Some(chosen), ext)?;
         let (height, width) = (grid.rows.len(), grid.width());
         grid.merges = listed
             .iter()
@@ -194,17 +287,23 @@ impl Grid {
         kept
     }
 
-    pub fn from_csv_bytes(bytes: &[u8]) -> Grid {
+    pub fn from_csv_bytes(bytes: &[u8]) -> Result<Grid, String> {
         // Excel writes a byte-order mark; Windows exports are often not UTF-8.
         let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let text = match std::str::from_utf8(bytes) {
             Ok(s) => s.to_string(),
             Err(_) => bytes.iter().map(|&b| b as char).collect(),
         };
-        Grid::from_csv_str(&text)
+        Grid::parse_csv(&text)
     }
 
+    /// The grid of a CSV known to be sound, for tests.
+    #[cfg(test)]
     pub fn from_csv_str(text: &str) -> Grid {
+        Grid::parse_csv(text).expect("a CSV that can be read")
+    }
+
+    fn parse_csv(text: &str) -> Result<Grid, String> {
         let delimiter = sniff_delimiter(text);
         // One record per line of the file, so that a row's number is its line. A quoted
         // field may run over several lines: those lines are one record, and the lines it
@@ -212,41 +311,32 @@ impl Grid {
         let mut rows: Vec<Vec<Cell>> = Vec::new();
         let mut pending = String::new();
         let mut extra_lines = 0usize;
+        let mut quoted = false;
         for line in text.split('\n') {
             let line = line.strip_suffix('\r').unwrap_or(line);
-            if pending.is_empty() {
+            if !quoted {
                 pending.push_str(line);
             } else {
                 pending.push('\n');
                 pending.push_str(line);
                 extra_lines += 1;
             }
-            if pending.matches('"').count() % 2 == 1 {
+            quoted = ends_inside_quotes(line, delimiter, quoted);
+            if quoted {
                 continue;
             }
-            let mut reader = csv::ReaderBuilder::new()
-                .has_headers(false)
-                .flexible(true)
-                .delimiter(delimiter)
-                .from_reader(pending.as_bytes());
-            let row: Vec<Cell> = match reader.records().next() {
-                Some(Ok(record)) => record
-                    .iter()
-                    .map(|field| {
-                        let t = field.trim();
-                        if t.is_empty() {
-                            Cell::Empty
-                        } else {
-                            Cell::Text(t.to_string())
-                        }
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let row = record(&pending, delimiter);
             rows.push(row);
             rows.extend(std::iter::repeat_n(Vec::new(), extra_lines));
             pending.clear();
             extra_lines = 0;
+        }
+        if quoted {
+            // Taken as one long field, every line after the quote would vanish without a word.
+            return Err(format!(
+                "a quotation mark opened on line {} is never closed, so where that field ends is not known",
+                rows.len() + 1
+            ));
         }
         while rows.last().is_some_and(|r| r.iter().all(Cell::is_empty)) {
             rows.pop();
@@ -280,6 +370,58 @@ fn convert(data: &Data) -> Cell {
             }
         }
     }
+}
+
+/// The cells of one record. Setting up the CSV reader takes far longer than one line does, so
+/// a line without quotes, which is nearly every line, is split directly.
+fn record(text: &str, delimiter: u8) -> Vec<Cell> {
+    let cell = |field: &str| match field.trim() {
+        "" => Cell::Empty,
+        t => Cell::Text(t.to_string()),
+    };
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if !text.contains(['"', '\r']) {
+        return text.split(delimiter as char).map(cell).collect();
+    }
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .delimiter(delimiter)
+        .from_reader(text.as_bytes());
+    match reader.records().next() {
+        Some(Ok(record)) => record.iter().map(cell).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Does a line end inside a quoted field? `quoted` says whether it began inside one. As in
+/// the CSV reader, a quote opens a field only as its first character, so the inch mark in
+/// `19" screen` opens nothing, and a doubled quote inside a field does not close it.
+fn ends_inside_quotes(line: &str, delimiter: u8, mut quoted: bool) -> bool {
+    let bytes = line.as_bytes();
+    let mut field_start = !quoted;
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if quoted {
+            if byte == b'"' {
+                if bytes.get(i + 1) == Some(&b'"') {
+                    i += 1;
+                } else {
+                    quoted = false;
+                }
+            }
+            field_start = false;
+        } else if byte == b'"' && field_start {
+            quoted = true;
+        } else {
+            field_start = byte == delimiter;
+        }
+        i += 1;
+    }
+    quoted
 }
 
 /// The delimiter that splits the most lines into the same number of fields.
@@ -364,5 +506,83 @@ mod tests {
         let grid = Grid::from_csv_str("Report\n\na,b,c\n1,2,3\n");
         assert_eq!(grid.width(), 3);
         assert!(grid.rows[0][2].is_empty());
+    }
+
+    fn saved(name: &str, book: &mut rust_xlsxwriter::Workbook) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("vera-{name}-{}.xlsx", std::process::id()));
+        book.save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_sheet_with_two_far_corners_is_refused_before_it_is_laid_out() {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let sheet = book.add_worksheet();
+        sheet.write(0, 0, "a").unwrap();
+        sheet.write(1_048_575, 16_383, "z").unwrap();
+        let path = saved("corners", &mut book);
+        let refused = Grid::read(&path, None).unwrap_err();
+        let listed = sheets(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(refused.contains("1,048,576 rows by 16,384 columns"), "{refused}");
+        assert_eq!(listed[0].filled, 2, "the sheet can still be listed");
+    }
+
+    #[test]
+    fn a_far_cell_on_one_sheet_does_not_block_the_others() {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        let good = book.add_worksheet().set_name("Sales").unwrap();
+        for r in 0..4 {
+            good.write(r, 0, "x").unwrap();
+        }
+        let bad = book.add_worksheet().set_name("Stray").unwrap();
+        bad.write(1_048_575, 16_383, "z").unwrap();
+        let path = saved("stray", &mut book);
+        let grid = Grid::read(&path, None).unwrap();
+        let refused = Grid::read(&path, Some("Stray")).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(grid.sheet.as_deref(), Some("Sales"));
+        assert!(refused.contains("'Stray'"), "one far cell alone is padded out from A1: {refused}");
+    }
+
+    #[test]
+    fn a_csv_with_one_very_wide_line_is_refused() {
+        let text = format!("{}\n{}", ",".repeat(10_400), "x\n".repeat(2_500));
+        let refused = Grid::from_csv_bytes(text.as_bytes()).unwrap_err();
+        assert!(refused.contains("rows by 10,401 columns"), "{refused}");
+    }
+
+    #[test]
+    fn a_quote_that_never_closes_is_refused_quickly() {
+        // Read as one endless field, every row after it would vanish without a word.
+        let text = format!("a,b\n\"lost,1\n{}", "x,2\n".repeat(200_000));
+        let started = std::time::Instant::now();
+        let refused = Grid::from_csv_bytes(text.as_bytes()).unwrap_err();
+        assert!(refused.contains("line 2"), "{refused}");
+        assert!(started.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn an_inch_mark_inside_a_field_is_not_an_opening_quote() {
+        let grid = Grid::from_csv_str("item,qty\n19\" screen,2\nmouse,3\n");
+        assert_eq!(grid.rows.len(), 3);
+        assert_eq!(grid.rows[1][0], Cell::Text("19\" screen".into()));
+        assert_eq!(grid.rows[2][1], Cell::Text("3".into()));
+    }
+
+    #[test]
+    fn a_doubled_quote_does_not_close_a_field() {
+        let grid = Grid::from_csv_str("a,b\n\"one \"\"x\"\"\ntwo\",2\n");
+        assert_eq!(grid.rows[1][0], Cell::Text("one \"x\"\ntwo".into()));
+        assert_eq!(grid.rows[1][1], Cell::Text("2".into()));
+    }
+
+    #[test]
+    fn a_csv_has_no_sheet_to_ask_for() {
+        let path = std::env::temp_dir().join(format!("vera-nosheet-{}.csv", std::process::id()));
+        std::fs::write(&path, "a,b\n1,2\n").unwrap();
+        let refused = Grid::read(&path, Some("nosheet")).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(refused.contains("nosheet"), "{refused}");
     }
 }
