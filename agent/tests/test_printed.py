@@ -1,0 +1,51 @@
+"""One printed value is read from a column of text, and nothing is added up there."""
+
+from __future__ import annotations
+
+import pytest
+
+from vera.agent import Agent
+from vera.planner.base import Proposal
+from vera.planner.scripted import ScriptedPlanner
+from vera.report import ingest
+from vera.store import Store
+
+#: "n/a", "low" and "c" make the column one of text, and most of its cells are still figures.
+MARKED = "Kiln,Fired,Cracked\nAsh,412,17\nBriar,388,n/a\nClay,275,low\nDune,391,c\nEmber,407,x\nFlint,399,none\n"
+
+
+@pytest.fixture
+def ask(tmp_path):
+    def run(text, question, **step):
+        path = tmp_path / "t.csv"
+        path.write_text(text, encoding="utf-8")
+        store = Store()
+        report = ingest(store, path, use_library=False)
+        plan = {"steps": [{"id": "a", **step}]}
+        return Agent(store, ScriptedPlanner([Proposal("plan", plan=plan)] * 3), managerial=False).ask(report, question)
+    return run
+
+
+def _is(column, value):
+    return {"col": column, "op": "eq", "value": value}
+
+
+def _sum(column):
+    return [{"fn": "sum", "col": column, "as": "n"}]
+
+
+def test_a_figure_in_a_column_of_text_is_read_as_printed(ask):
+    answer = ask(MARKED, "How many were cracked in kiln Ash?", filter=[_is("kiln", "Ash")], measures=_sum("cracked"))
+    assert answer.status == "answered"
+    assert [row[-1] for row in answer.rows] == ["17"]
+    assert answer.source_rows == [2]
+
+
+def test_a_column_of_text_is_never_added_up(ask):
+    answer = ask(MARKED, "How many were cracked in total?", measures=_sum("cracked"))
+    assert answer.status == "cannot_answer"
+
+
+def test_a_mark_in_place_of_a_figure_is_not_given_as_one(ask):
+    answer = ask(MARKED, "How many were cracked in kiln Clay?", filter=[_is("kiln", "Clay")], measures=_sum("cracked"))
+    assert answer.status == "cannot_answer"

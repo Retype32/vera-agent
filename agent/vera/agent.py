@@ -44,6 +44,7 @@ from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
+from vera.printed import as_printed
 from vera.report import Report
 from vera.restate import measure_words, plural, restate
 from vera.store import Store
@@ -234,7 +235,7 @@ class Agent:
                 status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
                 return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
             run = run_plan(self.store, report, proposal.plan)
-            joined = None if run.ok else join_steps(proposal.plan)
+            joined = None if run.ok else (join_steps(proposal.plan) or as_printed(proposal.plan, report, self.store))
             if joined:
                 again = run_plan(self.store, report, joined)
                 run = again if again.ok else run
