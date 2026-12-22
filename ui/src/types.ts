@@ -115,6 +115,8 @@ export interface Answer {
   attempts: Attempt[];
   notes: string[];
   claims?: CellClaim[];
+  /** What was computed, in words, so that a misread question can be seen. */
+  read_as?: string;
 }
 
 export interface Finding {

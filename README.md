@@ -54,7 +54,7 @@ report file (.xlsx/.xls/.csv)
                                          mem_embeddings (HashEmbedder offline default / Ollama loopback)
                                          ranked with Reciprocal Rank Fusion (RRF)
 
-question ─┬─► Single turn: 4. PLAN       Rule-based BaselinePlanner (0% wrong) and/or Ollama LLMPlanner
+question ─┬─► Single turn: 4. PLAN       Rule-based BaselinePlanner (runs first) and/or Ollama LLMPlanner
           │                (Python)      with calendar-anchored schema cards & JSON-Schema enforcement
           │
           └─► Multi-step:  INVESTIGATE   Bounded 1–6 step hypothesis loop -> auditable CaseFile
@@ -90,7 +90,7 @@ The baseline was reproduced under `strict-v2` on 21 December 2026. Historical LL
 
 `vera eval` generates 120 synthetic reports (6 distinct business families × 4 datasets × 5 layouts including grouped headers, preambles, multi-section sheets, and European decimals) and 600 questions spanning direct, reworded, and unanswerable tiers.
 
-* **Deterministic Layout Reading:** **120 / 120 (100.0%)** files read accurately in every cell with 100.0% own-check pass rate across all 5 layouts ([`docs/eval-baseline-strict-v2.md`](docs/eval-baseline-strict-v2.md)).
+* **Deterministic Layout Reading:** **120 / 120 (100.0%)** files read accurately in every cell with 100.0% own-check pass rate across all 5 layouts ([`docs/eval-baseline-strict-v2.md`](docs/eval-baseline-strict-v2.md)). Measured apart: 24 / 24 files with a two-row header read right, and 48 / 48 sheets holding two tables refused instead of mixed.
 * **Answering Results** (`baseline`: strict-v2; historical local 1.7B–4B Ollama models: legacy scorer, measured on Windows 11, RTX 4060 Laptop GPU 8 GB VRAM, 16 GB RAM, `num_ctx=8192`, `q8_0` KV cache):
 
 | Planner / Model | Loaded VRAM | Right | Wrong | Declined | Unanswerable Right | Held-out `expenses` | Checker Repaired | Median Latency | Report |
@@ -253,7 +253,7 @@ cd ui    && npm run typecheck && npm test && npm run build
 
 * **GPU local-model ablations & neural embeddings (strict-v2):** Run the upgraded prompt, `--arm plan-no-repair | direct-sql | direct-answer`, `vera eval-public --planner llm`, and `vera eval-retrieval --embedder ollama` (`nomic-embed-text`) via [`docs/run-the-model.md`](docs/run-the-model.md).
 * **CPU-only 8 GB profiling:** Record end-to-end latency and peak memory footprints on CPU-only hardware.
-* **Complex document layouts:** Two-row headers, multiple tables on a single sheet, headerless exports, and PDF tables.
+* **Complex document layouts:** Several tables on one sheet (refused today, with the reason), headers of three or more rows, headerless exports, and PDF tables.
 * **Interactive Windows desktop validation:** Verify `setup.bat`, `run_vera.bat`, and the CI Windows bundle on native Windows hardware.
 
 ## License

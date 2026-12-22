@@ -99,7 +99,10 @@ def _number(text: str) -> float | int:
 def _phrases(column: ColumnProfile) -> list[str]:
     raw = [column.name.replace("_", " "), column.header, column.label, *column.synonyms]
     cleaned = {re.sub(r"[^a-z0-9 ]+", " ", p.lower()).strip() for p in raw if p}
-    return sorted((re.sub(r"\s+", " ", p) for p in cleaned if len(p) >= 2), key=len, reverse=True)
+    phrases = {re.sub(r"\s+", " ", p) for p in cleaned if len(p) >= 2}
+    if "_" in column.name:
+        phrases.add(column.name)  # as Vera writes it when two columns share a header: "sales_2"
+    return sorted(phrases, key=len, reverse=True)
 
 
 class _Reading:
@@ -143,6 +146,15 @@ class _Reading:
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column))
         self.mentions.sort(key=lambda m: m.start)
+        #: Amounts that a word in the question could equally well mean, if any.
+        self.rivals = next((found for m in self.mentions if m.value is None
+                            if len(found := self.sharing(self.q[m.start:m.end], whole=True)) > 1), [])
+
+    def sharing(self, phrase: str, whole: bool = False) -> list[ColumnProfile]:
+        """The amounts called `phrase`; unless `whole`, also those whose name ends in it ("sales" in "Q1 Sales")."""
+        wanted = {phrase, phrase.removesuffix("s"), phrase.removesuffix("es"), phrase + "s"}
+        return [c for c in self.report.profile.columns if c.role == "measure"
+                and any(p in wanted or (not whole and p.rsplit(" ", 1)[-1] in wanted) for p in _phrases(c))]
 
     def measures(self) -> list[_Mention]:
         return [m for m in self.mentions if m.value is None and m.column.role == "measure"]
@@ -206,6 +218,8 @@ class BaselinePlanner:
                     y, m, d = (int(match.group(i)) for i in order)
                     dates.append((match.start(), f"{y:04d}-{m:02d}-{d:02d}"))
         r.find_columns()
+        if r.rivals:
+            return self._which_of(r.rivals)
 
         for op, match in comparisons:
             column = r.nearest_measure(match.start())
@@ -377,6 +391,9 @@ class BaselinePlanner:
             token = word.group(0)
             if r.free(*word.span()) and token not in _STOP and token not in own \
                     and token.rstrip("s") not in own:
+                rivals = r.sharing(token)
+                if len(rivals) > 1:
+                    return self._which_of(rivals)
                 return Proposal("cannot_answer", message=f"I did not understand \"{token}\" in that question. "
                                 + self._beyond())
 
@@ -480,6 +497,14 @@ class BaselinePlanner:
         return ("Without a language model I understand "
                 "totals, averages, counts, rankings, groups (\"by …\") and limits (\"over 100\") "
                 "phrased with the report's own column names and values.")
+
+    @staticmethod
+    def _which_of(columns: list[ColumnProfile]) -> Proposal:
+        """More than one amount goes by the name used: ask, since picking one would look like the whole."""
+        labels = [c.label or c.name for c in columns]
+        names = [c.name if labels.count(label) > 1 else label for c, label in zip(columns, labels, strict=True)]
+        return Proposal("clarify", message="Several columns go by that name. Which do you mean: "
+                        + ", ".join(names[:12]) + "?")
 
     @staticmethod
     def _which_figure(report: Report) -> Proposal:

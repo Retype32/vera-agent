@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from vera import core, synth
+from vera import cli, core, synth
 from vera.core import CoreError
 from vera.evals import grade_reading
 from vera.report import ingest
@@ -52,3 +52,27 @@ def test_a_file_with_no_table_is_refused(tmp_path):
         core.layout(write_csv(tmp_path, "nothing here\nat all\n"), tmp_path / "out.csv")
     with pytest.raises(CoreError, match="unsupported file type"):
         core.layout(write_csv(tmp_path, "x", "notes.pdf"), tmp_path / "out.csv")
+
+
+@pytest.mark.parametrize("family", list(synth.FAMILIES))
+def test_a_header_of_two_rows_is_read_right(tmp_path, family):
+    written = synth.write(synth.make(family, 3, n=45), "two_row", tmp_path, "r")
+    store = Store()
+    report = ingest(store, written.path, use_library=False)
+    grades = grade_reading(store, report, written)
+    assert all(grades.values()), grades
+
+
+@pytest.mark.parametrize("family", list(synth.FAMILIES))
+@pytest.mark.parametrize("variant", synth.REFUSED_LAYOUTS)
+def test_a_sheet_of_two_tables_is_refused_with_the_reason(tmp_path, family, variant):
+    written = synth.write(synth.make(family, 3, n=45), variant, tmp_path, "r")
+    with pytest.raises(CoreError, match="more than one table"):
+        ingest(Store(), written.path, use_library=False)
+
+
+def test_the_command_line_says_why_a_file_was_refused(tmp_path, capsys):
+    written = synth.write(synth.make("sales", 3, n=45), "stacked", tmp_path, "r")
+    assert cli.main(["ask", str(written.path), "total revenue", "--planner", "baseline"]) == 2
+    said = capsys.readouterr()
+    assert "more than one table" in said.err and "Traceback" not in said.err

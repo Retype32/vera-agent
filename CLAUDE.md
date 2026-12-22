@@ -41,6 +41,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/profile.py` | roles, relations, checks, remembered corrections |
 | `agent/vera/planner/` | `baseline.py` (rules), `llm.py` (local model), `scripted.py` (tests) |
 | `agent/vera/agent.py` | the loop: propose, check, repair, run, word; managerial questions go to the brief |
+| `agent/vera/restate.py` | the plan that ran, put into words above the answer |
 | `agent/vera/categorize.py` | kind of report, and what each column holds |
 | `agent/vera/insights.py` | the manager's brief: fixed queries worded by code |
 | `agent/vera/memory.py` | reports kept on disk: catalogue, word index, slices |

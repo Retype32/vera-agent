@@ -88,7 +88,7 @@ pub struct Layout {
     pub source: Source,
     pub title: Option<String>,
     pub metadata: Vec<Meta>,
-    /// 1-based file row of the header.
+    /// 1-based file row of the header; the lower one when the header takes two rows.
     pub header_row: usize,
     pub header_confidence: f64,
     pub columns: Vec<Column>,
@@ -332,6 +332,166 @@ fn split_key_value(text: &str) -> Option<(String, String)> {
     Some((key.to_string(), value.to_string()))
 }
 
+// --------------------------------------------------- headers of two rows --
+
+/// The header of the table: one row, or a row of group names with the columns' own
+/// names under it ("Q1" over "Sales" and "Cost").
+struct Header {
+    /// First and last grid rows of the header.
+    top: usize,
+    bottom: usize,
+    /// The header of each grid column, group first ("Q1 Sales"); empty where there is none.
+    texts: Vec<String>,
+}
+
+fn header_text(cell: &Cell) -> String {
+    cell_text(cell).trim().to_string()
+}
+
+fn has_repeats(texts: &[String]) -> bool {
+    let mut seen = HashSet::new();
+    texts.iter().filter(|t| !t.is_empty()).any(|t| !seen.insert(t.to_lowercase()))
+}
+
+/// Join a row of group names to the row under it. A group name covers its own column and
+/// those to its right until the next name or an empty column. Above an empty cell it is
+/// no group but the column's own name ("Store" in a cell merged over both rows).
+fn join_rows(upper: &[Cell], lower: &[Cell]) -> Vec<String> {
+    let mut group = String::new();
+    let mut out = Vec::with_capacity(lower.len());
+    for (above, own) in upper.iter().zip(lower) {
+        let (above, own) = (header_text(above), header_text(own));
+        if own.is_empty() {
+            group.clear();
+            out.push(above);
+            continue;
+        }
+        if !above.is_empty() {
+            group = above;
+        }
+        out.push(if group.is_empty() || group.eq_ignore_ascii_case(&own) { own } else { format!("{group} {own}") });
+    }
+    out
+}
+
+/// Take in the row above or below the one `find_header` chose when the two are one header.
+/// Either can score best: the lower names more columns, the upper comes first.
+fn whole_header(grid: &Grid, at: usize) -> Header {
+    let row = &grid.rows[at];
+    let own: Vec<String> = row.iter().map(header_text).collect();
+    let single = Header { top: at, bottom: at, texts: own.clone() };
+
+    // Below: a row of names over columns of numbers or dates, where the chosen row leaves
+    // gaps or repeats itself.
+    if let Some(next) = grid.rows.get(at + 1) {
+        let cols = filled(next);
+        let names = cols.len() >= 2 && cols.iter().all(|&c| kind_of(&next[c]) == Some(Kind::Text) && !is_placeholder(&next[c]));
+        let grouped = cols.iter().any(|&c| row[c].is_empty()) || has_repeats(&own);
+        if names && grouped {
+            let below: Vec<&Vec<Cell>> = grid.rows.iter().skip(at + 2).take(40).collect();
+            let typed = cols.iter().filter(|&&c| {
+                let kinds: Vec<Kind> = below.iter().filter_map(|r| kind_of(&r[c])).collect();
+                kinds.iter().filter(|k| **k != Kind::Text).count() * 2 > kinds.len()
+            });
+            if typed.count() >= 1 {
+                return Header { top: at, bottom: at + 1, texts: join_rows(row, next) };
+            }
+        }
+    }
+
+    // Above: group names that tell repeated names apart, or name the columns left blank.
+    if at > 0 {
+        let above = &grid.rows[at - 1];
+        let joined = join_rows(above, row);
+        let labels = filled(above).len();
+        let blank_used = (0..own.len()).any(|c| {
+            own[c].is_empty() && !above[c].is_empty() && grid.rows.iter().skip(at + 1).take(40).any(|r| !r[c].is_empty())
+        });
+        if labels > 0 && !has_repeats(&joined) && (has_repeats(&own) || (blank_used && labels >= 2)) {
+            return Header { top: at - 1, bottom: at, texts: joined };
+        }
+    }
+    single
+}
+
+// -------------------------------------------------------- a second table --
+
+/// Does row `at` head a table of its own: a row of names with, in the rows right under it
+/// (up to `end`), at least one column of numbers or dates? `min_rows` is asked for because
+/// "Printed by / J. Doe" over "Rows / 30" looks like a very small table.
+fn heads_a_table(grid: &Grid, at: usize, end: usize, min_cols: usize, min_rows: usize) -> bool {
+    let row = &grid.rows[at];
+    let cols = filled(row);
+    if cols.len() < min_cols
+        || !cols.iter().all(|&c| kind_of(&row[c]) == Some(Kind::Text) && !is_placeholder(&row[c]))
+        || row[cols[0]].as_text().is_some_and(|t| t.trim_end().ends_with(':') || total_label(t, false).is_some())
+    {
+        return false;
+    }
+    let block: Vec<&Vec<Cell>> =
+        grid.rows[at + 1..end].iter().take_while(|r| cols.iter().filter(|&&c| !r[c].is_empty()).count() >= 2).collect();
+    block.len() >= min_rows
+        && cols.iter().any(|&c| {
+            let kinds: HashSet<Kind> = block.iter().filter_map(|r| kind_of(&r[c])).collect();
+            kinds.len() == 1 && !kinds.contains(&Kind::Text)
+        })
+}
+
+fn is_reprint(row: &[Cell], header: &[Cell]) -> bool {
+    filled(row).len() >= 2
+        && row.iter().zip(header).all(|(a, b)| header_text(a).eq_ignore_ascii_case(&header_text(b)))
+}
+
+/// The header row of another table above or below the one that was found, if there is one.
+fn second_table(grid: &Grid, header: &Header) -> Option<usize> {
+    let rows = &grid.rows;
+    let above = (0..header.top).find(|&r| heads_a_table(grid, r, header.top, 3, 2));
+    above.or_else(|| {
+        (header.bottom + 2..rows.len()).find(|&r| {
+            // It stands apart: a blank row before it, or before the line that names it.
+            let mut before = r - 1;
+            while before > header.bottom && filled(&rows[before]).len() == 1 {
+                before -= 1;
+            }
+            let min_rows = if filled(&rows[r]).len() == 2 { 2 } else { 1 };
+            filled(&rows[before]).is_empty()
+                && !is_reprint(&rows[r], &rows[header.bottom])
+                && heads_a_table(grid, r, rows.len(), 2, min_rows)
+        })
+    })
+}
+
+/// Two tables next to each other: across an empty column, one side stops while the other
+/// goes on. Returns the first grid column of the right-hand table.
+fn beside(cols: &[usize], data: &[&Vec<Cell>]) -> Option<usize> {
+    (1..cols.len()).filter(|&k| cols[k] > cols[k - 1] + 1).find_map(|k| {
+        let (left, right) = cols.split_at(k);
+        let full = |side: &[usize], row: &Vec<Cell>| side.iter().all(|&c| !row[c].is_empty());
+        let empty = |side: &[usize], row: &Vec<Cell>| side.iter().all(|&c| row[c].is_empty());
+        let stops = |short: &[usize], long: &[usize]| {
+            let kept = data.iter().take_while(|r| full(short, r)).count();
+            // Labels printed once also leave blanks below them; a column of numbers does not.
+            let numbers = short.iter().any(|&c| data[..kept].iter().all(|r| kind_of(&r[c]) == Some(Kind::Num)));
+            short.len() >= 2
+                && long.len() >= 2
+                && kept >= 2
+                && kept < data.len()
+                && numbers
+                && data[kept..].iter().all(|r| empty(short, r))
+        };
+        (stops(left, right) || stops(right, left)).then_some(right[0])
+    })
+}
+
+fn refusal(where_: &str, names: &[String]) -> String {
+    let shown: Vec<String> = names.iter().filter(|n| !n.is_empty()).take(4).map(|n| format!("'{n}'")).collect();
+    format!(
+        "this sheet holds more than one table: {where_} ({}). Mixing them would give wrong figures, so it was not read. \
+         Put each table on a sheet of its own and load the file again",
+        shown.join(", ")
+    )
+}
+
 // --------------------------------------------------------------- analyse --
 
 pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
@@ -341,15 +501,30 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
     }
     let (header_at, header_confidence) =
         find_header(grid).ok_or("no table found: no row looks like a header with rows of data under it")?;
-    let header = &grid.rows[header_at];
+    let header = whole_header(grid, header_at);
+    if let Some(row) = second_table(grid, &header) {
+        let names: Vec<String> = grid.rows[row].iter().map(header_text).collect();
+        return Err(refusal(
+            &format!("one with its header on row {} and another with its header on row {}", header.bottom + 1, row + 1),
+            &names,
+        ));
+    }
     let body: Vec<(usize, &Vec<Cell>)> = grid
         .rows
         .iter()
         .enumerate()
-        .skip(header_at + 1)
+        .skip(header.bottom + 1)
         .filter(|(_, row)| !row.iter().all(Cell::is_empty))
         .collect();
     let mut warnings: Vec<String> = Vec::new();
+    if header.top < header.bottom {
+        warnings.push(format!(
+            "The header is on rows {} and {}; the two are read together, as in '{}'.",
+            header.top + 1,
+            header.bottom + 1,
+            header.texts.iter().max_by_key(|t| t.split_whitespace().count()).map_or("", String::as_str)
+        ));
+    }
 
     // Columns: every headed column, plus unheaded ones that clearly hold data.
     let wide_rows = body.iter().filter(|(_, row)| filled(row).len() >= 2).count().max(1);
@@ -358,12 +533,12 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
     let mut names: Vec<String> = Vec::new();
     let mut headers: Vec<String> = Vec::new();
     for c in 0..width {
-        let text = cell_text(&header[c]);
-        if !text.trim().is_empty() {
-            let base = slug(&text);
+        let text = &header.texts[c];
+        if !text.is_empty() {
+            let base = slug(text);
             let base = if base.is_empty() { format!("column_{}", letter(c).to_lowercase()) } else { base };
             names.push(unique(base, &mut taken));
-            headers.push(text.trim().to_string());
+            headers.push(text.clone());
             source_cols.push(c);
         } else {
             let fill = body.iter().filter(|(_, row)| !row[c].is_empty()).count();
@@ -389,7 +564,7 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
         let all_cells = filled(row);
         let texts: Vec<usize> = all_cells.iter().copied().filter(|&c| kind_of(&row[c]) == Some(Kind::Text)).collect();
-        if after_grand {
+        if after_grand || is_reprint(row, &grid.rows[header.bottom]) {
             kinds.push(RowKind::Note);
             continue;
         }
@@ -427,6 +602,10 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
     let data_at: Vec<usize> = (0..body.len()).filter(|&i| kinds[i] == RowKind::Data).collect();
     if data_at.is_empty() {
         return Err("a header was found but no rows of data under it".into());
+    }
+    let data: Vec<&Vec<Cell>> = data_at.iter().map(|&i| body[i].1).collect();
+    if let Some(col) = beside(&source_cols, &data) {
+        return Err(refusal(&format!("two stand side by side, the second from column {}", letter(col)), &header.texts[col..]));
     }
 
     // Raw cells of the data rows, by column.
@@ -584,7 +763,7 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
     // Title and "Key : Value" lines above the header.
     let mut title = None;
     let mut metadata = Vec::new();
-    for (r, row) in grid.rows.iter().enumerate().take(header_at) {
+    for (r, row) in grid.rows.iter().enumerate().take(header.top) {
         let texts: Vec<String> = row.iter().filter(|c| !c.is_empty()).map(cell_text).collect();
         match texts.as_slice() {
             [] => {}
@@ -622,7 +801,7 @@ pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
             },
             title,
             metadata,
-            header_row: header_at + 1,
+            header_row: header.bottom + 1,
             header_confidence,
             columns,
             row_counts: counts,
@@ -916,6 +1095,97 @@ Apples,2,3.00
         let t = table("Customer,Region,Amount\nTotal Produce Ltd,East,10\nAcme,West,20\nTotal,,30\n");
         assert_eq!(t.layout.row_counts.data, 2);
         assert_eq!(t.layout.row_counts.total, 1);
+    }
+
+    fn refusal(csv: &str) -> String {
+        analyse(&Grid::from_csv_str(csv), "t.csv").expect_err("the sheet should be refused")
+    }
+
+    fn names(t: &Table) -> Vec<&str> {
+        t.layout.columns.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_group_row_above_repeated_names_is_part_of_the_header() {
+        let t = table("Store,Q1,,Q2,\n,Sales,Cost,Sales,Cost\nA,1,2,3,4\nB,5,6,7,8\nC,9,10,11,12\n");
+        assert_eq!(names(&t), ["store", "q1_sales", "q1_cost", "q2_sales", "q2_cost"]);
+        assert_eq!(t.layout.columns[1].header, "Q1 Sales");
+        assert_eq!(t.layout.header_row, 2);
+        assert_eq!(t.rows.len(), 3);
+        assert!(t.layout.metadata.is_empty(), "{:?}", t.layout.metadata);
+        assert!(t.layout.warnings.iter().any(|w| w.contains("rows 1 and 2")), "{:?}", t.layout.warnings);
+    }
+
+    #[test]
+    fn the_second_header_row_is_not_taken_for_data() {
+        // With enough rows the upper line scores as well as the lower one and comes first.
+        let mut csv = "Report\n\nRegion,Store,Opened,2025,,2026,\n,,,Sales,Cost,Sales,Cost\n".to_string();
+        for i in 0..40 {
+            csv += &format!("North,S{i},2026-01-02,{i},2,3,4\n");
+        }
+        let t = table(&csv);
+        assert_eq!(names(&t), ["region", "store", "opened", "n_2025_sales", "n_2025_cost", "n_2026_sales", "n_2026_cost"]);
+        assert_eq!(t.rows.len(), 40);
+        assert_eq!(column(&t, "n_2025_sales").kind, "int");
+        assert_eq!(t.layout.title.as_deref(), Some("Report"));
+    }
+
+    #[test]
+    fn a_title_or_key_line_above_a_header_is_not_a_group_row() {
+        let t = table("Sales report,,\nItem,Qty,Value\nA,1,2\nB,3,4\n");
+        assert_eq!(names(&t), ["item", "qty", "value"]);
+        assert_eq!(t.layout.title.as_deref(), Some("Sales report"));
+        let t = table("Printed by,J. Doe,\nItem,Qty,Value\nA,1,2\nB,3,4\n");
+        assert_eq!(names(&t), ["item", "qty", "value"]);
+        assert_eq!(t.layout.metadata[0].value, "J. Doe");
+    }
+
+    #[test]
+    fn a_second_table_below_the_first_is_refused() {
+        let e = refusal("Region,Sales\nNorth,1\nSouth,2\nEast,3\n,\n,\nEmployee,Hours,Rate\nAnn,5,6\nBob,7,8\n");
+        assert!(e.contains("more than one table") && e.contains("row 7") && e.contains("Employee"), "{e}");
+        // A line naming the second table does not hide it.
+        let e = refusal("Region,Sales\nNorth,1\nSouth,2\n\nStaff\nEmployee,Hours\nAnn,5\nBob,7\n");
+        assert!(e.contains("more than one table"), "{e}");
+    }
+
+    #[test]
+    fn a_smaller_table_above_the_main_one_is_refused() {
+        let mut csv = "Region,Sales,Cost\nNorth,1,2\nSouth,2,3\n\nEmployee,Hours,Rate,Pay\n".to_string();
+        for i in 0..30 {
+            csv += &format!("P{i},5,6,30\n");
+        }
+        assert!(refusal(&csv).contains("more than one table"));
+    }
+
+    #[test]
+    fn a_second_table_after_a_grand_total_is_refused() {
+        let e = refusal("Region,Sales\nNorth,1\nSouth,2\nTotal,3\n\nEmployee,Hours\nAnn,5\nBob,7\n");
+        assert!(e.contains("more than one table"), "{e}");
+    }
+
+    #[test]
+    fn tables_side_by_side_are_refused() {
+        let e = refusal("Region,Sales,,Employee,Hours\nNorth,1,,Ann,5\nSouth,2,,Bob,6\n,,,Cy,7\n,,,Di,8\n");
+        assert!(e.contains("more than one table") && e.contains("side by side"), "{e}");
+    }
+
+    #[test]
+    fn footers_key_lines_and_gaps_are_not_second_tables() {
+        let t = table("Item,Qty,Value\nA,1,2\nB,3,4\n,,\nPrepared by,J. Doe,\nPrinted on,2026-07-01,\nRows,2,\n");
+        assert_eq!(t.rows.iter().filter(|r| r.1[0].as_deref() == Some("A")).count(), 1);
+        let t = table("Item,Qty,Value\nA,1,2\nB,3,4\n,,\nC,5,6\nD,7,8\n");
+        assert_eq!(t.rows.len(), 4);
+        // Labels printed once on the left of a blank column are one table.
+        let t = table("Rule,Store,,Amount,Fee\nR1,S1,,1,2\nR2,S2,,3,4\n,,,5,6\n,,,7,8\n");
+        assert_eq!(t.rows.len(), 4);
+    }
+
+    #[test]
+    fn a_header_printed_again_on_a_new_page_is_not_data() {
+        let t = table("Item,Qty,Value\nA,1,2\nB,3,4\n,,\nItem,Qty,Value\nC,5,6\n");
+        assert_eq!(t.rows.len(), 3);
+        assert_eq!(column(&t, "qty").kind, "int");
     }
 
     #[test]

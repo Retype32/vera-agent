@@ -78,7 +78,8 @@ way to name a table.
 
 The checker (`vera-core check`) refuses a plan that names a missing column, compares a
 date with text, adds up a text column, names a value a listed column does not hold, or
-asks for more rows than the limit. Its messages are written to be handed back to the
+asks for more rows than the limit. It also refuses plans that would run but cannot mean
+what was asked: dividing or subtracting a figure by itself, and conditions no row can meet. Its messages are written to be handed back to the
 model. The compiler emits one `WITH … SELECT` whose values are all parameters.
 
 The JSON Schema for plans is generated per report with that report's column names as
@@ -226,6 +227,24 @@ cannot emit a plan about a column that is not there.
   conclusion is validated by `answer.check_figures` against verified step outputs and falls
   back to deterministic code synthesis on mismatch.
 
+* **A header may take two rows; its names are joined.** "Q1" over "Sales" becomes "Q1 Sales".
+  Read as one row, the names repeated, and "total sales" answered with the first quarter
+  alone. The row above or below the header is taken in only on evidence: it tells repeated
+  names apart, or names columns the header leaves blank. The reading says when it did so.
+* **A sheet with two tables is refused, not half read.** Mixed tables gave wrong counts with
+  no warning. Refusing costs coverage: a footer of two or more key lines with numbers
+  ("Rows | 30", "Pages | 2") under a blank row can look like a small table and is refused
+  too. Reading each table separately is the next step.
+* **A name two amounts share is asked about.** Picking the first one gives part of a total
+  that looks like the whole. This moves answers from wrong to declined, on purpose.
+* **The checker looks for nonsense as well as mistakes.** A local model filtered to cancelled
+  orders and then divided that count by itself: valid, and always 1. Such plans now go back
+  with the way to repair them. This covers patterns seen or provable from the plan alone; it
+  does not show that a plan answers the question.
+* **Every answer says how the question was read.** The line is built from the plan that ran
+  (`agent/vera/restate.py`), never by the model, so a person can see "number of orders" when
+  they meant units.
+
 ## Next steps, in order
 
 1. **Run the GPU ablations and neural-embedding evals.** On a PC with Ollama + GPU: re-run
@@ -234,7 +253,7 @@ cannot emit a plan about a column that is not there.
    and compare `HashEmbedder` against `ollama:nomic-embed-text` (`vera eval-retrieval --embedder ollama`).
 2. **CPU-only 8 GB timings.** Record latency and peak RAM on an 8 GB CPU-only machine
    alongside DuckDB.
-3. **Complex layouts.** Two-row headers, several tables per sheet, tables with no header,
+3. **Complex layouts.** Reading each table of a sheet, headers of three rows, tables with no header,
    PDF tables.
 4. **Model help in profiling.** Proposed column labels and synonyms, confirmed by a person.
 5. **Native Windows verification.** Exercise `setup.bat`, `run_vera.bat`, and the CI Windows

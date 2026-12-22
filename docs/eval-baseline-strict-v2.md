@@ -13,6 +13,18 @@
 | european | 24 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
 | **all** | 120 | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
 
+## Harder layouts
+
+A header of two rows has to be read. A sheet with two tables has to be refused, not mixed.
+
+| layout | files | outcome |
+|---|---|---|
+| two_row | 24 | 24 read right |
+| stacked | 24 | 24 refused |
+| beside | 24 | 24 refused |
+
+72 questions on two-row headers: 72 right, 0 wrong, 0 declined.
+
 ## Answering
 
 600 questions over 24 reports.
@@ -42,4 +54,4 @@ Scorer: `strict-v2`. Read errors count as failed questions, not correct declines
 | ledger | 100 | 92.0% | 0.0% | 8.0% |
 | expenses (held out) | 100 | 92.0% | 0.0% | 8.0% |
 
-Median time per question: 0.01 s (slowest 0.04 s).
+Median time per question: 0.01 s (slowest 0.03 s).

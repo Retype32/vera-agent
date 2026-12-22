@@ -43,6 +43,7 @@ function AnswerCard({ report, answer }: { report: Report; answer: Answer }) {
   return (
     <article className={`answer ${answer.status}`}>
       <p className="question">{answer.question}</p>
+      {answer.read_as && <p className="read-as">Read as: {answer.read_as}</p>}
       {answer.status === "chat" ? (
         <RichText text={answer.text} />
       ) : answer.status !== "answered" ? (

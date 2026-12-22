@@ -551,6 +551,12 @@ table.columns select {
   font-size: 14px;
 }
 
+.read-as {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
 .question::before {
   content: "You: ";
 }

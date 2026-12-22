@@ -198,6 +198,46 @@ def _iter_llm_planners(planner: Any) -> list[LLMPlanner]:
     return found
 
 
+def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[int], families: Sequence[str],
+                    per_family: int) -> list[str]:
+    """Two-row headers must be read and two-table sheets refused; reported apart from the main question set."""
+    tally: dict[str, Counter] = {v: Counter() for v in synth.HARD_LAYOUTS}
+    answers: Counter = Counter()
+    for seed in seeds:
+        for family in families:
+            for k in range(per_family):
+                truth = synth.make(family, seed * 1000 + k)
+                for variant in synth.HARD_LAYOUTS:
+                    written = synth.write(truth, variant, folder, f"{seed}_{family}_{k}_{variant}")
+                    tally[variant]["files"] += 1
+                    refused = variant in synth.REFUSED_LAYOUTS
+                    try:
+                        report = ingest(store, written.path, use_library=False)
+                    except Exception as exc:  # noqa: BLE001 - a file that cannot be read is a result
+                        tally[variant]["ok"] += refused and "more than one table" in str(exc)
+                        if not refused:
+                            answers["declined"] += len(written.truth.questions)
+                        continue
+                    if refused:
+                        continue
+                    report.profile.row_label = written.truth.row_label
+                    tally[variant]["ok"] += all(grade_reading(store, report, written).values())
+                    for question in written.truth.questions:
+                        answer = agent.ask(report, question.text)
+                        # Asking which column is meant is the right reply to an ambiguous question.
+                        asked_back = question.tier == "ambiguous" and answer.status == "clarify"
+                        answers["right" if asked_back else grade_answer(question, answer)] += 1
+    lines = ["", "## Harder layouts", "",
+             "A header of two rows has to be read. A sheet with two tables has to be refused, not mixed.", "",
+             "| layout | files | outcome |", "|---|---|---|"]
+    for variant, counts in tally.items():
+        done = "refused" if variant in synth.REFUSED_LAYOUTS else "read right"
+        lines.append(f"| {variant} | {counts['files']} | {counts['ok']} {done} |")
+    lines += ["", f"{sum(answers.values())} questions on two-row headers: {answers['right']} right, "
+                  f"{answers['wrong']} wrong, {answers['declined']} declined."]
+    return lines
+
+
 def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
              folder: Path | None = None, *, seeds: Sequence[int] | None = None,
              families: Sequence[str] | None = None, log: Path | None = None,
@@ -346,6 +386,8 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                             }
                             log_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                             log_handle.flush()
+            harder = (_harder_layouts(store, agent, base / "harder", chosen_seeds, chosen_families, per_family)
+                      if arm == "plan" else [])
     finally:
         for node, prev in pinned:
             node.today = prev
@@ -373,6 +415,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                  + f" | {_pct(sum(all(g.values()) for g in everything), len(everything))} |")
     if misread:
         lines += ["", "Files not read fully right:", ""] + [f"- {m}" for m in misread[:20]]
+    lines += harder
 
     total_questions = sum(sum(c.values()) for c in answering.values())
     lines += ["", "## Answering", "",

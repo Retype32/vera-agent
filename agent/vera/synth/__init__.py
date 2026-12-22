@@ -6,6 +6,10 @@ table; a title and key lines above the table with a total under it; groups print
 with subtotals, a blank column and a footer; groups as section rows; and a European CSV
 with semicolons, decimal commas and day-first dates.
 
+Three harder layouts are kept apart, so that the question set stays the same from one
+evaluation to the next: a header of two rows, which must be read, and two tables on one
+sheet (one under the other, or side by side), which must be refused.
+
 Every file comes with its truth: where the header is, what the columns are, every
 cell, and questions whose answers are computed here, in plain Python, from the same
 data. Nothing in this module is taken from a real report; every name is invented.
@@ -25,6 +29,10 @@ from pathlib import Path
 from typing import Any
 
 VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
+#: Sheets that hold two tables. The right reading of these is none, with the reason.
+REFUSED_LAYOUTS = ("stacked", "beside")
+#: Layouts measured on their own, outside the main question set.
+HARD_LAYOUTS = ("two_row", *REFUSED_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -349,6 +357,53 @@ def _grid(t: Truth, variant: str) -> tuple[list[list[Any]], int, list[dict[str, 
     return grid, header_row, ordered
 
 
+def _two_periods(t: Truth) -> Truth:
+    """`t` with its first two amounts given for two years, as a comparison report prints them."""
+    kept = [c for c in t.columns if c.type in ("text", "date")]
+    amounts = [c for c in t.columns if c.totalled][:2]
+    periods = ("This Year", "Last Year")
+    columns = kept + [Col(f"{p} {c.header}", c.type, True) for p in periods for c in amounts]
+    rows = []
+    for i, r in enumerate(t.rows):
+        earlier = t.rows[i - 1]  # Any other figures will do for last year; the row before gives them.
+        rows.append({c.header: r[c.header] for c in kept}
+                    | {f"{p} {c.header}": source[c.header] for p, source in zip(periods, (r, earlier), strict=True)
+                       for c in amounts})
+    name = amounts[0].header
+    said = name.lower().rstrip(".")
+    total = sum((Decimal(str(r[f"This Year {name}"])) for r in rows), Decimal(0))
+    by_group: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_group[r[t.group]] += Decimal(str(r[f"Last Year {name}"]))
+    questions = [
+        Question(f"What is the total this year {said}?", "direct", "scalar", total),
+        Question(f"Total last year {said} by {t.group.lower()}", "direct", "table", dict(by_group)),
+        # Two columns go by this name. One of them alone would be a wrong total.
+        Question(f"What is the total {said}?", "ambiguous", "none"),
+    ]
+    return Truth(t.family, t.title, t.row_label, columns, rows, t.group, questions)
+
+
+def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[list[Any]], int]:
+    """The cells of a harder layout, and the header's 1-based row."""
+    if variant == "two_row":
+        kept = [c.header for c in t.columns if not c.totalled]
+        upper: list[Any] = [*kept, "This Year", None, "Last Year", None]
+        grid = [[t.title], [], upper, [None] * len(kept) + plain_headers * 2]
+        grid += [[r[c.header] for c in t.columns] for r in t.rows]
+        totals = _totals(t, t.rows)
+        grid.append(["Total"] + [totals.get(c.header) for c in t.columns[1:]])
+        return grid, 4
+    headers = [c.header for c in t.columns]
+    first = [headers, *([r[h] for h in headers] for r in t.rows)]
+    staff: list[list[Any]] = [["Employee", "Hours", "Rate"]]
+    staff += [[name, 30 + i, 15 + i] for i, name in enumerate(_PEOPLE)]
+    if variant == "stacked":
+        return [*first, [], [], *staff], 1
+    # Side by side the two are never the same length for long; the staff list ends first.
+    return [left + [None] + (staff[i] if i < len(staff) else []) for i, left in enumerate(first)], 1
+
+
 def _text(value: Any, european: bool) -> str:
     if value is None:
         return ""
@@ -362,7 +417,13 @@ def _text(value: Any, european: bool) -> str:
 
 def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     """Write `t` in one layout. The file type follows the layout."""
-    grid, header_row, rows = _grid(t, variant)
+    if variant in HARD_LAYOUTS:
+        amounts = [c.header for c in t.columns if c.totalled][:2]
+        t = _two_periods(t) if variant == "two_row" else t
+        grid, header_row = _hard_grid(t, variant, amounts)
+        rows = t.rows
+    else:
+        grid, header_row, rows = _grid(t, variant)
     folder.mkdir(parents=True, exist_ok=True)
     if variant in ("plain", "european"):
         path = folder / f"{stem}.csv"

@@ -25,20 +25,11 @@ from vera import insights
 from vera.engine import PlanRun, run_plan
 from vera.planner.base import Planner, Turn
 from vera.report import Report
+from vera.restate import plural, restate
 from vera.store import Store
 
 #: Times the planner may correct a plan the checker refused.
 MAX_REPAIRS = 2
-
-
-def _plural(noun: str, count: int) -> str:
-    if count == 1:
-        return noun
-    if noun.endswith("y") and len(noun) >= 2 and noun[-2] not in "aeiou":
-        return noun[:-1] + "ies"
-    if noun.endswith(("s", "x", "z", "ch", "sh")):
-        return noun + "es"
-    return noun + "s"
 
 
 @dataclass
@@ -71,6 +62,8 @@ class Answer:
     trace: list[dict[str, Any]] = field(default_factory=list)
     attempts: list[Attempt] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: What was computed, in words, so that a misread question can be seen.
+    read_as: str = ""
     #: Visible numeric summary cells bound to the corresponding checked result row and SQL step.
     claims: list[wording.CellClaim] = field(default_factory=list)
 
@@ -226,6 +219,7 @@ class Agent:
             "answered", wording.render(result, report.profile), question, self.planner.name,
             columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
             plan=run.plan, attempts=attempts, notes=notes,
+            read_as=restate(run.plan, report.profile) if run.plan else "",
             claims=wording.summary_claims(result, report.profile),
             trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
                     "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
@@ -285,7 +279,7 @@ class Agent:
                 singular = (col_prof.label if col_prof and col_prof.label else groups[0].replace("_", " ")).lower()
             else:
                 singular = "group"
-        noun = _plural(singular, extra)
+        noun = plural(singular, extra)
         verb = "ties" if extra == 1 else "tie"
         if limit == 1:
             return (f"{extra} other {noun} {verb} at {by_label} = {shown_val} ({total_tied} in all); "

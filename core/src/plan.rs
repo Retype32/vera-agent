@@ -8,7 +8,8 @@
 //! `check` proves a plan against the report's columns before anything runs: every
 //! column exists, every comparison fits the column's type, every named value is one the
 //! column holds, every result is bounded. Its messages are written to be handed back to
-//! the model that wrote the plan. `compile` turns a checked plan into one SELECT with
+//! the model that wrote the plan. It also refuses plans that would run but cannot mean what
+//! was asked: a share of a thing in itself, conditions no row can meet. `compile` turns a checked plan into one SELECT with
 //! all values passed as parameters.
 
 use std::collections::{BTreeMap, HashSet};
@@ -322,6 +323,10 @@ fn closest<'a>(wanted: &str, options: impl Iterator<Item = &'a str>, n: usize) -
 
 type Columns = Vec<(String, Ty)>;
 
+/// What each column of a step's result is made of. Two columns with the same origin hold
+/// the same figure whatever they are called.
+type Origins = BTreeMap<String, String>;
+
 struct Checker<'a> {
     schema: &'a Schema,
     limits: &'a Limits,
@@ -501,7 +506,24 @@ impl Checker<'_> {
         true
     }
 
-    fn step(&mut self, index: usize, step: &Step, source: &Columns, base: bool) -> Option<(Step, StepInfo)> {
+    /// Conditions that all have to hold, but ask one column to equal two different values.
+    fn contradiction(&mut self, preds: &[&Pred], at: &str) {
+        for (i, a) in preds.iter().enumerate() {
+            if let Some(b) = preds[i + 1..].iter().find(|b| {
+                a.op == Op::Eq && b.op == Op::Eq && a.col == b.col && a.value != b.value
+            }) {
+                let show = |p: &Pred| p.value.as_ref().map_or(String::new(), |v| v.as_str().map_or(v.to_string(), str::to_string));
+                self.error("impossible_filter", at, format!(
+                    "No row can have '{}' equal to both '{}' and '{}': conditions in a filter must all hold. \
+                     Use op 'in' with a list to accept either value; to compare the two, give each its own measure with its own 'filter'.",
+                    a.col, show(a), show(b)));
+                return;
+            }
+        }
+    }
+
+    fn step(&mut self, index: usize, step: &Step, source: &Columns, origins: &Origins, base: bool)
+        -> Option<(Step, StepInfo, Origins)> {
         let at = format!("steps[{index}]");
         let before = self.errors.len();
         let mut out = step.clone();
@@ -512,7 +534,9 @@ impl Checker<'_> {
             .enumerate()
             .filter_map(|(i, p)| self.pred(source, p, &format!("{at}.filter[{i}]"), base))
             .collect();
+        self.contradiction(&out.filter.iter().collect::<Vec<_>>(), &format!("{at}.filter"));
 
+        let mut made_of: Origins = Origins::new();
         let summary = !step.measures.is_empty() || !step.group_by.is_empty();
         let mut columns: Columns = Vec::new();
         let mut taken: HashSet<String> = HashSet::new();
@@ -585,6 +609,14 @@ impl Checker<'_> {
                     .enumerate()
                     .filter_map(|(j, p)| self.pred(source, p, &format!("{here}.filter[{j}]"), base))
                     .collect();
+                if !fitted.is_empty() && self.errors.len() == before {
+                    self.contradiction(&out.filter.iter().chain(&fitted).collect::<Vec<_>>(), &format!("{here}.filter"));
+                }
+                // A condition the step already sets adds nothing to the measure.
+                let mut own: Vec<String> =
+                    fitted.iter().filter(|p| !out.filter.contains(p)).map(|p| json!(p).to_string()).collect();
+                own.sort();
+                made_of.insert(m.name.clone(), json!([index, m.func, m.col, m.abs, own]).to_string());
                 out.measures[i].filter = fitted;
                 if self.name(&m.name, &mut taken, &here) {
                     columns.push((m.name.clone(), ty));
@@ -608,6 +640,11 @@ impl Checker<'_> {
             }
         }
 
+        if !summary {
+            // Listing rows leaves each column as it was.
+            made_of = columns.iter().map(|(n, _)| (n.clone(), origins.get(n).unwrap_or(n).clone())).collect();
+        }
+
         for (i, c) in step.compute.iter().enumerate() {
             let here = format!("{at}.compute[{i}]");
             let mut all_int = c.op != Arith::Div;
@@ -623,6 +660,17 @@ impl Checker<'_> {
                         }
                         None => fine = false,
                     },
+                }
+            }
+            if let (Operand::Column(l), Operand::Column(r), Arith::Div | Arith::Sub) = (&c.left, &c.right, c.op) {
+                let same = l == r || made_of.get(l).is_some_and(|o| made_of.get(r) == Some(o));
+                if fine && same {
+                    self.error("same_operands", &here, format!(
+                        "'{l}' and '{r}' are the same figure, so the result is always {}. The step's 'filter' applies to \
+                         every measure in it. For a share, leave the condition out of the step's 'filter' and put it in \
+                         the measure's own 'filter', on the part only, not on the whole.",
+                        if c.op == Arith::Div { "1" } else { "0" }));
+                    continue;
                 }
             }
             if fine && self.name(&c.name, &mut taken, &here) {
@@ -647,7 +695,7 @@ impl Checker<'_> {
             shape: if summary { "summary" } else { "rows" }.to_string(),
             columns: columns.iter().map(|(n, t)| OutColumn { name: n.clone(), ty: *t }).collect(),
         };
-        Some((out, info))
+        Some((out, info, made_of))
     }
 }
 
@@ -727,6 +775,7 @@ pub fn check(schema: &Schema, limits: &Limits, plan: &Plan) -> Checked {
 
     let base: Columns = schema.columns.iter().map(|c| (c.name.clone(), c.ty)).collect();
     let mut outputs: BTreeMap<String, Columns> = BTreeMap::new();
+    let mut origins: BTreeMap<String, Origins> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut used: HashSet<String> = HashSet::new();
     let mut steps = Vec::new();
@@ -757,7 +806,9 @@ pub fn check(schema: &Schema, limits: &Limits, plan: &Plan) -> Checked {
                 }
             },
         };
-        if let Some((mut fitted, info)) = checker.step(i, step, &source, is_base) {
+        let known = step.from.as_ref().and_then(|from| origins.get(from)).cloned().unwrap_or_default();
+        if let Some((mut fitted, info, made_of)) = checker.step(i, step, &source, &known, is_base) {
+            origins.insert(step.id.clone(), made_of);
             if is_base {
                 fitted.from = None;
             }
@@ -1242,6 +1293,59 @@ mod tests {
             assert_eq!(codes(&c), [code], "{plan}");
             assert!(c.plan.is_none());
         }
+    }
+
+    #[test]
+    fn a_share_of_a_thing_in_itself_is_refused() {
+        // The step's filter reaches both counts, so the "share" of closed rows is always 1.
+        let c = run(json!({"steps": [{
+            "id": "s", "filter": [{"col": "store", "op": "eq", "value": "Store 1"}],
+            "measures": [{"fn": "count", "as": "mine"}, {"fn": "count", "as": "all_rows"}],
+            "compute": [{"as": "share", "op": "div", "left": "mine", "right": "all_rows"}]
+        }]}));
+        assert_eq!(codes(&c), ["same_operands"]);
+        assert!(c.errors[0].message.contains("measure's own 'filter'"), "{}", c.errors[0].message);
+        // Repeating the step's filter on one measure changes nothing.
+        let c = run(json!({"steps": [{
+            "id": "s", "filter": [{"col": "store", "op": "eq", "value": "store 1"}],
+            "measures": [{"fn": "count", "filter": [{"col": "store", "op": "eq", "value": "Store 1"}], "as": "mine"},
+                         {"fn": "count", "as": "all_rows"}],
+            "compute": [{"as": "share", "op": "div", "left": "mine", "right": "all_rows"}]
+        }]}));
+        assert_eq!(codes(&c), ["same_operands"]);
+    }
+
+    #[test]
+    fn a_share_is_checked_across_steps_too() {
+        let c = run(json!({"steps": [
+            {"id": "a", "measures": [{"fn": "count", "as": "x"}, {"fn": "count", "as": "y"}]},
+            {"id": "b", "from": "a", "compute": [{"as": "share", "op": "div", "left": "x", "right": "y"}]}
+        ]}));
+        assert_eq!(codes(&c), ["same_operands"]);
+    }
+
+    #[test]
+    fn a_share_of_part_in_whole_passes() {
+        let c = run(json!({"steps": [{
+            "id": "s",
+            "measures": [{"fn": "count", "filter": [{"col": "store", "op": "eq", "value": "Store 1"}], "as": "mine"},
+                         {"fn": "count", "as": "all_rows"}],
+            "compute": [{"as": "share", "op": "div", "left": "mine", "right": "all_rows"},
+                        {"as": "pct", "op": "mul", "left": "share", "right": 100}]
+        }]}));
+        assert!(c.ok, "{:?}", c.errors);
+    }
+
+    #[test]
+    fn conditions_that_no_row_can_meet_are_refused() {
+        let c = run(json!({"steps": [{"id": "s", "filter": [
+            {"col": "store", "op": "eq", "value": "Store 1"}, {"col": "store", "op": "eq", "value": "Store 2"}],
+            "measures": [{"fn": "count", "as": "n"}]}]}));
+        assert_eq!(codes(&c), ["impossible_filter"]);
+        assert!(c.errors[0].message.contains("'in'"), "{}", c.errors[0].message);
+        let c = run(json!({"steps": [{"id": "s", "filter": [{"col": "store", "op": "eq", "value": "Store 1"}],
+            "measures": [{"fn": "count", "filter": [{"col": "store", "op": "eq", "value": "Store 2"}], "as": "n"}]}]}));
+        assert_eq!(codes(&c), ["impossible_filter"]);
     }
 
     #[test]

@@ -24,6 +24,7 @@ from pathlib import Path
 from vera import audit as audits
 from vera import insights
 from vera.agent import Answer
+from vera.core import CoreError
 from vera.llm.ollama import ModelError
 from vera.report import Report
 from vera.session import Session, choose_planner
@@ -58,7 +59,8 @@ def describe(report: Report) -> str:
 
 
 def show_answer(answer: Answer, work: bool = False) -> str:
-    lines = [answer.text]
+    lines = [f"Read as: {answer.read_as}"] if answer.read_as else []
+    lines.append(answer.text)
     lines += [f"({note})" for note in answer.notes]
     if answer.source_rows:
         rows = ", ".join(str(r) for r in answer.source_rows[:20])
@@ -353,7 +355,11 @@ def main(argv: list[str] | None = None) -> int:
 
     session = Session(choose_planner(getattr(args, "planner", None) or "baseline")
                       if args.command in ("read", "audit", "brief") else choose_planner(args.planner))
-    report = session.load(args.file, args.sheet)
+    try:
+        report = session.load(args.file, args.sheet)
+    except CoreError as exc:
+        print(f"Vera did not read {args.file.name}: {exc}.", file=sys.stderr)
+        return 2
     if args.command == "read":
         print(json.dumps(report.to_dict(), indent=2) if args.json else describe(report))
     elif args.command == "brief":

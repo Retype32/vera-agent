@@ -284,3 +284,12 @@ def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
     result = matrix.run_matrix(output, "stub:latest", suite="synthetic", seed=42, per_family=2)
     assert calls == [(42, 2, arm) for arm in ("plan", "plan", *ARMS)]
     assert len(list(output.glob("*.jsonl"))) == 6 and "comparison" in result
+
+
+def test_the_evaluation_reports_two_row_headers_and_two_table_sheets():
+    text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
+    assert "## Harder layouts" in text
+    assert "| two_row | 1 | 1 read right |" in text
+    assert "| stacked | 1 | 1 refused |" in text
+    assert "| beside | 1 | 1 refused |" in text
+    assert "3 questions on two-row headers: 3 right, 0 wrong, 0 declined." in text
