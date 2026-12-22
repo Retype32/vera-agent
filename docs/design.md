@@ -351,6 +351,11 @@ cannot emit a plan about a column that is not there.
   reading says which rows were left out. The layout is measured as `panels`.
 * **Where a block is called "Total", a ranking or a count is read from that block.** Over all blocks
   the whole would be ranked against its parts. The answer says which part of the table it read.
+* **Blocks under the same heading are one table.** A heading printed again with another year in its
+  corner, or under a line that names a run or a site, used to give several tables or rows nobody could
+  tell apart. The blocks are now read together with a column for the name, but only when their rows
+  are the same rows, or their names share a key ("Site: …"). Two tables that merely measure the same things stay
+  apart. The layout is measured as `reprinted`.
 
 ## Next steps, in order
 

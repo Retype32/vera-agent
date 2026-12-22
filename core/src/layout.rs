@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
 use crate::panels;
+use crate::reprints::{self, Blocks};
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -423,7 +424,7 @@ pub(crate) fn total_label(text: &str, lone_text: bool) -> Option<(bool, Option<S
     None
 }
 
-fn split_key_value(text: &str) -> Option<(String, String)> {
+pub(crate) fn split_key_value(text: &str) -> Option<(String, String)> {
     let (key, value) = text.split_once(':')?;
     let (key, value) = (key.trim(), value.trim());
     if key.is_empty() || value.is_empty() || key.len() > 40 {
@@ -626,7 +627,7 @@ fn is_reprint(row: &[Cell], header: &[Cell]) -> bool {
 }
 
 /// The header row of another table above or below the one that was found, if there is one.
-fn second_table(grid: &Grid, header: &Header) -> Option<usize> {
+fn second_table(grid: &Grid, header: &Header, blocks: Option<&Blocks>) -> Option<usize> {
     let rows = &grid.rows;
     let above = (0..header.top).find(|&r| heads_a_table(grid, r, header.top, 3, 2));
     above.or_else(|| {
@@ -639,6 +640,7 @@ fn second_table(grid: &Grid, header: &Header) -> Option<usize> {
             let min_rows = if filled(&rows[r]).len() == 2 { 2 } else { 1 };
             filled(&rows[before]).is_empty()
                 && !is_reprint(&rows[r], &rows[header.bottom])
+                && !blocks.is_some_and(|b| b.skips(r))
                 && heads_a_table(grid, r, rows.len(), 2, min_rows)
         })
     })
@@ -732,8 +734,12 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     }
     let (header_at, header_confidence) = find_header(grid)
         .ok_or_else(|| Stop::Other("no table found: no row looks like a header with rows of data under it".into()))?;
-    let header = whole_header(grid, header_at);
-    if let Some(row) = second_table(grid, &header) {
+    let mut header = whole_header(grid, header_at);
+    let blocks = reprints::find(grid, header.top, header.bottom);
+    if let Some(corner) = blocks.as_ref().and_then(|b| b.corner) {
+        header.texts[corner].clear(); // it names the block, not the column
+    }
+    if let Some(row) = second_table(grid, &header, blocks.as_ref()) {
         let names: Vec<String> = grid.rows[row].iter().map(header_text).collect();
         let message = refusal(
             &format!("one with its header on row {} and another with its header on row {}", header.bottom + 1, row + 1),
@@ -813,6 +819,15 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         let cells: Vec<usize> = source_cols.iter().copied().filter(|&c| !row[c].is_empty()).collect();
         let all_cells = filled(row);
         let texts: Vec<usize> = all_cells.iter().copied().filter(|&c| kind_of(&row[c]) == Some(Kind::Text)).collect();
+        if blocks.as_ref().is_some_and(|b| b.skips(*at)) {
+            // The table goes on under its next heading, so the total above closed one block.
+            if let Some(RowKind::Total { label, .. }) = kinds.last().filter(|_| after_grand) {
+                passed.insert(label.to_lowercase());
+            }
+            after_grand = false;
+            kinds.push(RowKind::Note);
+            continue;
+        }
         let last_total = !passed.is_empty() && row.iter().find_map(Cell::as_text).is_some_and(|t| total_label(t, true).is_some());
         if (after_grand && !last_total) || is_reprint(row, &grid.rows[header.bottom]) {
             kinds.push(RowKind::Note);
@@ -987,6 +1002,13 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         let (col, vals) = type_column(&name, &header_text, None, &column, &data_rows(&body, &data_at), &mut warnings);
         columns.push(col);
         values.push(vals);
+    }
+    if let Some(blocks) = &blocks {
+        let names: Vec<Cell> = data_at.iter().map(|&i| Cell::Text(blocks.name_at(body[i].0).to_string())).collect();
+        let name = unique(slug(&blocks.header), &mut taken);
+        let (col, vals) = type_column(&name, &blocks.header, None, &names, &data_rows(&body, &data_at), &mut warnings);
+        columns.insert(0, col);
+        values.insert(0, vals);
     }
     for k in 0..ncols {
         let (mut col, vals) = type_column(

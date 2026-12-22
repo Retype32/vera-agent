@@ -38,6 +38,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `core/src/values.rs` | numbers and dates written as text |
 | `core/src/layout.rs` | grid → table: header, columns, types, row kinds, totals |
 | `core/src/panels.rs` | one table printed in blocks: does it go on after a total? |
+| `core/src/reprints.rs` | one table whose heading is printed again over every block |
 | `core/src/plan.rs` | plan types, checker, SQL compiler, JSON Schema |
 | `core/src/solve.rs` | rows that add up to a figure |
 | `agent/vera/profile.py` | roles, relations, checks, remembered corrections |

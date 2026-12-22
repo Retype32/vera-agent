@@ -33,7 +33,7 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "panels", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "panels", "reprinted", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -575,6 +575,13 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
             grid += [[f"{t.group}: {name}"], *([r[c.header] for c in rest] for r in members),
                      ["Total"] + [totals.get(c.header) for c in rest[1:]], []]
         return grid, 3
+    if variant == "reprinted":
+        # The heading is printed again for every group, under a line that names the group.
+        rest = [c.header for c in t.columns if c.header != t.group]
+        grid = [[t.title], []]
+        for name in dict.fromkeys(r[t.group] for r in t.rows):
+            grid += [[f"{t.group}: {name}"], rest, *([r[h] for h in rest] for r in t.rows if r[t.group] == name), []]
+        return grid, 4
     headers = [c.header for c in t.columns]
     first = [headers, *([r[h] for h in headers] for r in t.rows)]
     staff: list[list[Any]] = [["Employee", "Hours", "Rate"]]
@@ -601,9 +608,10 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     if variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
         reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
-                   "year_blocks": _by_quarter, "greek": _in_greek, "panels": _by_year}
+                   "year_blocks": _by_quarter, "greek": _in_greek, "panels": _by_year,
+                   "reprinted": _by_year}
         t = reshape[variant](t) if variant in reshape else t
-        if variant == "panels":
+        if variant in ("panels", "reprinted"):
             t.rows.sort(key=lambda r: r[t.group])
         grid, header_row = _hard_grid(t, variant, amounts)
         rows = t.rows

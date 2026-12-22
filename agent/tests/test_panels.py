@@ -15,7 +15,7 @@ from vera.store import Store
 
 
 @pytest.mark.parametrize("family", list(synth.FAMILIES))
-@pytest.mark.parametrize("variant", ["panels"])
+@pytest.mark.parametrize("variant", ["panels", "reprinted"])
 def test_blocks_are_read_as_one_table(tmp_path, family, variant):
     written = synth.write(synth.make(family, 3, n=45), variant, tmp_path, "r")
     store = Store()
@@ -23,7 +23,7 @@ def test_blocks_are_read_as_one_table(tmp_path, family, variant):
     assert all(grades.values()), grades
 
 
-@pytest.mark.parametrize("variant", ["panels"])
+@pytest.mark.parametrize("variant", ["panels", "reprinted"])
 def test_questions_reach_every_block(tmp_path, variant):
     written = synth.write(synth.make("sales", 5, n=45), variant, tmp_path, "r")
     session = Session(BaselinePlanner())
