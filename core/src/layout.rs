@@ -588,6 +588,10 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
             break;
         }
     }
+    if let Some(c) = headings::label_under_periods(grid, bottom) {
+        bottom += 1;
+        texts[c] = header_text(&grid.rows[bottom][c]);
+    }
     Header { top, bottom, texts }
 }
 

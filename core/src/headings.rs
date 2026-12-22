@@ -159,3 +159,27 @@ pub(crate) fn names_in_order(grid: &Grid, at: usize) -> bool {
         && (if ranges == 0 { bands.len() >= 4 && bands[0].0 <= 1 } else { bands.len() >= 3 && ranges >= 2 })
         && !above.is_some_and(|r| numbered.iter().filter(|&&c| !grid.rows[r][c].is_empty()).count() * 2 > numbered.len())
 }
+
+/// The name of the row labels, printed under the word for the periods across the top:
+///
+/// ```text
+/// Time period   2031   2032
+/// Harbour
+/// Lowmere        1.5    2.5
+/// ```
+///
+/// Returns the column. The labels under it are words, or "Year" would be right as it stands.
+pub(crate) fn label_under_periods(grid: &Grid, bottom: usize) -> Option<usize> {
+    const PERIODS: [&str; 7] = ["time period", "period", "time", "year", "years", "date", "month"];
+    let row = &grid.rows[bottom];
+    let c = *filled(row).first()?;
+    let word = header_text(&row[c]).to_lowercase();
+    let next = grid.rows.get(bottom + 1)?;
+    let label = next[c].as_text()?;
+    let below: Vec<Kind> = grid.rows.iter().skip(bottom + 2).take(40).filter_map(|r| kind_of(&r[c])).collect();
+    let words = !below.is_empty() && below.iter().all(|k| *k == Kind::Text);
+    let across = filled(row).iter().filter(|&&k| k > c && kind_of(&row[k]) != Some(Kind::Text)).count() >= 2;
+    (PERIODS.contains(&word.trim_end_matches(':')) && across && words && filled(next).len() == 1
+        && label.chars().count() <= 60 && split_key_value(label).is_none())
+    .then_some(c)
+}

@@ -138,3 +138,15 @@ fn age_bands_can_name_columns() {
     assert_eq!(heads(&t), ["Complaint", "All", "Under 5", "5–9", "10–14", "15–19"]);
     assert_eq!(t.rows.len(), 3);
 }
+
+#[test]
+fn the_name_of_the_row_labels_can_stand_under_the_word_for_the_years() {
+    let t = read(
+        "Time period,2031,2032,2033\nHarbour,,,\nLowmere,1.5,2.5,3.5\nSandhope,2.5,3.5,4.5\nTarn,3.5,4.5,5.5\n", &[],
+    );
+    assert_eq!(heads(&t), ["Harbour", "2031", "2032", "2033"]);
+    assert_eq!(t.rows.len(), 3);
+    // A year in the rows is what the word says, and the lone label is a section.
+    let t = read("Year,Boats,Crew\nNorth,,\n2031,4,9\n2032,5,8\nSouth,,\n2031,6,7\n2032,7,6\n", &[]);
+    assert_eq!(heads(&t), ["Section", "Year", "Boats", "Crew"]);
+}
