@@ -124,3 +124,17 @@ def test_a_report_whose_totals_do_not_add_up_says_so_beside_the_answer(session, 
     path.write_text(rows.replace("1250", "250"), encoding="utf-8")
     sound = session.ask(session.load(path).id, "total declared")
     assert not any("add up" in n for n in sound.notes)
+
+
+def test_a_model_that_stops_answering_is_said_in_words(session, shop):
+    from vera.llm.ollama import ModelError
+
+    class Gone:
+        name = "llm:gone"
+
+        def propose(self, *args):
+            raise ModelError("no answer from the local model at http://127.0.0.1:11434: connection reset")
+
+    answer = Agent(session.store, Gone()).ask(shop, "total sales?")
+    assert answer.status == "cannot_answer"
+    assert "The local language model did not answer" in answer.text
