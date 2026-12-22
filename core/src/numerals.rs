@@ -24,6 +24,8 @@ pub struct Style {
     unit: Option<String>,
     /// Cells with a mark or a footnote beside the figure.
     marked: usize,
+    /// Brackets hold the error of the estimate above, as where estimates have stars.
+    errors: bool,
     /// A figure as written that the custom reads otherwise than it would be read alone.
     example: Option<String>,
 }
@@ -135,6 +137,10 @@ fn agreed(shown: impl Iterator<Item = Option<Decimal>>) -> (Option<Decimal>, boo
     (found.filter(|_| !mixed), mixed)
 }
 
+fn in_brackets(text: &str) -> bool {
+    text.starts_with('(') && text.ends_with(')')
+}
+
 fn texts(cells: &[Cell]) -> impl Iterator<Item = &str> {
     cells.iter().filter_map(Cell::as_text)
 }
@@ -165,6 +171,9 @@ impl Style {
         if !matches!(plain, Reading::Num { .. } | Reading::Text(_)) {
             return plain;
         }
+        if self.errors && in_brackets(text) {
+            return Reading::Text("..".into());
+        }
         if let Some((value, integral)) = self.number(self.bare(text).0) {
             return Reading::Num { value, integral };
         }
@@ -184,7 +193,9 @@ impl Style {
         };
         // Numbers without the unit beside figures that have it are another kind of figure.
         let unit = unit.filter(|_| !cells.iter().any(|c| matches!(c, Cell::Num(_))));
-        let mut style = Style { lenient: true, unit, ..Style::default() };
+        // Under starred estimates, brackets hold the error of the one above, not a loss.
+        let errors = texts(cells).any(|t| t.contains('*') && !is_no_figure(t)) && texts(cells).any(in_brackets);
+        let mut style = Style { lenient: true, unit, errors, ..Style::default() };
         let (own, mixed) = agreed(texts(cells).map(|t| shown(style.bare(t).0)));
         style.decimal = if mixed { None } else { own.or(sheet) };
 
@@ -208,9 +219,7 @@ impl Style {
             }
         }
         // As many strays as `type_column` allows.
-        // Under starred estimates, brackets hold the error of the one above, not a loss.
-        let errors = texts(cells).any(|t| t.contains('*')) && texts(cells).any(|t| t.starts_with('(') && t.ends_with(')'));
-        let all_figures = !errors && figures > 0 && figures + blanks + filled / 20 >= filled;
+        let all_figures = figures > 0 && figures + blanks + filled / 20 >= filled;
         if all_figures && letters * 2 <= figures && (codes == 0 || blanks <= figures) {
             style
         } else {
@@ -227,6 +236,11 @@ impl Style {
         }
         if let Some(unit) = &self.unit {
             said.push(format!("The figures in '{header}' are in {unit}, which is printed beside each of them."));
+        }
+        if self.errors {
+            said.push(format!(
+                "Figures in brackets in '{header}' are taken for the errors of the estimates above them and left out."
+            ));
         }
         if self.marked > 0 {
             said.push(format!(

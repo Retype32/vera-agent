@@ -126,8 +126,9 @@ fn a_printed_minus_sign_is_a_minus() {
 
 #[test]
 fn an_error_in_brackets_under_a_starred_estimate_is_not_a_negative_number() {
-    let t = read("Herb;Model\nSorrel;0.41***\nerror;(0.007)\nLovage;1.7*\nerror;(0.012)\n");
-    assert_eq!(column(&t, "model").0, "text", "estimates and their errors do not add up");
+    let t = read("Herb;Model\nSorrel;0.41***\n;(0.007)\nLovage;1.7*\n;(0.012)\nTansy;0.93\n;(0.31)\n");
+    assert_eq!(column(&t, "model"), is("decimal", &["0.41", "", "1.7", "", "0.93", ""]));
+    assert!(says(&t, "errors of the estimates"), "{:?}", t.layout.warnings);
     let t = read("Herb;Profit\nSorrel;410\nLovage;(12)\nTansy;(7)\n");
-    assert_eq!(column(&t, "profit"), is("int", &["410", "-12", "-7"]));
+    assert_eq!(column(&t, "profit"), is("int", &["410", "-12", "-7"]), "without stars brackets are a loss");
 }
