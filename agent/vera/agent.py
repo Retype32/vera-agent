@@ -40,6 +40,7 @@ from vera.coverage import (
     too_fine,
     with_names,
 )
+from vera.cuts import Cut, cuts, one_cut
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.levels import cross_totals, one_level
@@ -137,12 +138,18 @@ class Agent:
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
         self._totals_cache: dict[str, list[InnerTotal]] = {}
+        self._cuts_cache: dict[str, list[Cut]] = {}
         self._levels_cache: dict[str, dict[int, InnerTotal]] = {}
 
     def _totals_in(self, report: Report) -> list[InnerTotal]:
         if report.id not in self._totals_cache:
             self._totals_cache[report.id] = inner_totals(self.store, report)
         return self._totals_cache[report.id]
+
+    def _cuts_in(self, report: Report) -> list[Cut]:
+        if report.id not in self._cuts_cache:
+            self._cuts_cache[report.id] = cuts(self.store, report, self._totals_in(report))
+        return self._cuts_cache[report.id]
 
     def _levels_in(self, report: Report) -> dict[int, InnerTotal]:
         if report.id not in self._levels_cache:
@@ -251,12 +258,18 @@ class Agent:
                     run = run_plan(self.store, report, named)
             asked, kept_apart, mixed = run.plan, None, None
             if run.ok:
-                apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                single, one_way, mixed = one_cut(self.store, report, question, self._cuts_in(report), run.plan,
+                                                 ranking=False)
+                apart, kept_apart = single, None
+                if not mixed:
+                    apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), single)
                 if not kept_apart and not mixed:
-                    apart, kept_apart = whole_among(self.store, report, run.plan)
+                    apart, kept_apart = whole_among(self.store, report, single)
                 if not mixed:
                     apart, once = one_level(self.store, report, self._levels_in(report), apart)
-                    kept_apart = " ".join(filter(None, (kept_apart, once))) or None
+                    apart, ranked, mixed = one_cut(self.store, report, question, self._cuts_in(report), apart,
+                                                   ranking=True)
+                    kept_apart = " ".join(filter(None, (one_way, kept_apart, once, ranked))) or None
                 if kept_apart:
                     run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,

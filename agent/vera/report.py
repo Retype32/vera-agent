@@ -77,7 +77,11 @@ def ingest(store: Store, path: Path, sheet: str | None = None, use_library: bool
     profile = profiles.build(store, table, layout)
     if use_library:
         profile = profiles.recall(profile)
-    return Report(id=digest, table=table, file_name=path.name, layout=layout, profile=profile, rows=rows)
+    report = Report(id=digest, table=table, file_name=path.name, layout=layout, profile=profile, rows=rows)
+    from vera.cuts import recheck  # it needs Report itself
+
+    recheck(store, report)
+    return report
 
 
 def ingest_all(store: Store, path: Path, sheet: str | None = None, use_library: bool = True,
