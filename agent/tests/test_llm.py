@@ -45,7 +45,8 @@ def test_the_model_is_shown_the_columns_and_never_the_rows(shop):
 def test_the_reply_is_held_to_this_reports_columns(shop):
     schema = reply_schema(shop)
     measure = schema["properties"]["plan"]["properties"]["steps"]["items"]["properties"]["measures"]
-    assert measure["items"]["properties"]["col"]["enum"] == ["store", "cashier", "day", "sales", "refunds", "net"]
+    for kind in measure["items"]["anyOf"]:
+        assert kind["properties"]["col"]["enum"] == ["store", "cashier", "day", "sales", "refunds", "net"]
 
 
 def test_a_plan_from_the_model_is_checked_and_run(session, shop):
