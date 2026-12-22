@@ -138,13 +138,13 @@ fn is_placeholder(cell: &Cell) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
+pub(crate) enum Kind {
     Num,
     Date,
     Text,
 }
 
-fn kind_of(cell: &Cell) -> Option<Kind> {
+pub(crate) fn kind_of(cell: &Cell) -> Option<Kind> {
     match read_cell(cell) {
         Reading::Empty => None,
         Reading::Num { .. } => Some(Kind::Num),
@@ -153,12 +153,12 @@ fn kind_of(cell: &Cell) -> Option<Kind> {
     }
 }
 
-fn filled(row: &[Cell]) -> Vec<usize> {
+pub(crate) fn filled(row: &[Cell]) -> Vec<usize> {
     row.iter().enumerate().filter(|(_, c)| !c.is_empty()).map(|(i, _)| i).collect()
 }
 
 /// A whole number that reads as a year.
-fn is_year(cell: &Cell) -> bool {
+pub(crate) fn is_year(cell: &Cell) -> bool {
     match cell {
         Cell::Num(n) => n.fract() == 0.0 && (1900.0..=2100.0).contains(n),
         Cell::Text(t) => t.len() == 4 && t.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y)),
@@ -436,7 +436,7 @@ struct Header {
     texts: Vec<String>,
 }
 
-fn header_text(cell: &Cell) -> String {
+pub(crate) fn header_text(cell: &Cell) -> String {
     cell_text(cell).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -524,7 +524,10 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
     // Down: a row of names over columns of numbers or dates, where the rows so far leave
     // gaps or repeat themselves.
     let mut bottom = at;
-    let mut texts: Vec<String> = grid.rows[at].iter().map(header_text).collect();
+    if let Some(deeper) = headings::merged_depth(grid, at, HEADER_REACH) {
+        bottom = deeper;
+    }
+    let mut texts: Vec<String> = grid.rows[bottom].iter().map(header_text).collect();
     while bottom - at < HEADER_REACH && bottom + 1 < grid.rows.len() {
         let counted = repeats_in_every_group(grid, bottom);
         if !counted && !is_names(grid, bottom + 1) {

@@ -63,3 +63,26 @@ fn a_long_name_is_never_cut_down_to_fit_two_columns() {
     assert!(names[1].contains("married") && names[1].contains("skippers"), "{names:?}");
     assert!(names[3].contains("deckhands") && names[5].contains("single"), "{names:?}");
 }
+
+// ---------------------------------------------------- which rows are heading --
+
+#[test]
+fn names_merged_down_say_how_deep_the_heading_is() {
+    // The middle row holds one word, which alone would not pass for a row of names.
+    let t = read(
+        "Feed,Unit,Trials,Dry,,Soaked,,Source\n,,,,,(overnight),,\n,,,50g,80g,50g,80g,\n\
+         Oats,g,6,1,2,3,4,a\nBarley,g,7,2,3,4,5,b\nPeas,g,8,3,4,5,6,c\n",
+        &[(0, 0, 2, 0), (0, 1, 2, 1), (0, 2, 2, 2), (0, 3, 1, 4), (0, 5, 0, 6), (1, 5, 1, 6), (0, 7, 2, 7)],
+    );
+    assert_eq!(heads(&t)[3..7], ["Dry 50g", "Dry 80g", "Soaked (overnight) 50g", "Soaked (overnight) 80g"]);
+    assert_eq!((t.layout.header_row, t.rows.len()), (3, 3));
+}
+
+#[test]
+fn a_label_merged_down_its_rows_is_not_part_of_the_heading() {
+    let t = read(
+        "Yard,Kind,Count\nEast,Sloop,4\n,Ketch,5\nWest,Sloop,6\n,Ketch,7\n",
+        &[(1, 0, 2, 0), (3, 0, 4, 0)],
+    );
+    assert_eq!((t.layout.header_row, t.rows.len()), (1, 4));
+}

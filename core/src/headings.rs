@@ -6,6 +6,9 @@
 
 use std::collections::HashSet;
 
+use crate::grid::{Cell, Grid, Merge};
+use crate::layout::{filled, header_text, is_year, kind_of, Kind};
+
 /// Plans take names of up to 64 characters; this leaves room for a number at the end.
 const LONGEST_NAME: usize = 56;
 
@@ -56,4 +59,24 @@ fn shorten(name: &str, held: &[HashSet<&str>]) -> String {
     }
     let cut: String = words.join("_").chars().take(LONGEST_NAME).collect();
     cut.trim_end_matches('_').to_string()
+}
+
+/// A plain number that is not a year, so an amount rather than the name of a column.
+fn is_amount(cell: &Cell) -> bool {
+    kind_of(cell) == Some(Kind::Num) && !is_year(cell)
+}
+
+/// The last row of a heading whose first row is `at`, as its merged cells tell it.
+///
+/// "Store" merged over three rows says that the names beside it are three rows deep, also
+/// when a row between holds a single word. `None` when nothing is merged downwards from
+/// `at`, or when amounts stand beside the merged names: then they are labels of data.
+pub(crate) fn merged_depth(grid: &Grid, at: usize, reach: usize) -> Option<usize> {
+    let named = |m: &Merge| kind_of(&grid.rows[m.top][m.left]) == Some(Kind::Text);
+    let down: Vec<&Merge> = grid.merges.iter().filter(|m| m.top <= at && m.bottom > at && named(m)).collect();
+    let bottom = down.iter().map(|m| m.bottom).max()?;
+    let beside = |r: usize| (0..grid.width()).filter(|&c| !down.iter().any(|m| m.covers(r, c))).collect::<Vec<_>>();
+    let clean = (at..=bottom).all(|r| grid.rows.get(r).is_some_and(|row| beside(r).iter().all(|&c| !is_amount(&row[c]))));
+    let last_names = beside(bottom).iter().filter(|&&c| !grid.rows[bottom][c].is_empty()).count() >= 2;
+    (bottom - at <= reach && bottom + 1 < grid.rows.len() && clean && last_names).then_some(bottom)
 }
