@@ -215,3 +215,17 @@ def test_two_figures_are_not_left_for_the_reader_to_put_together(session, tmp_pa
     answer = ask(session, session.load(path), question, {"steps": [apart]}, {"steps": [joined]})
     assert "one figure" in answer.attempts[0].errors[0]["message"]
     assert answer.status == "answered"
+
+
+def test_a_ratio_is_not_left_for_the_reader_to_divide(session, tmp_path):
+    path = tmp_path / "two.csv"
+    path.write_text("Store,Sales,Costs\nNorth,30,12\nSouth,20,9\nEast,11,7\n", encoding="utf-8")
+    apart = {"id": "a", "group_by": ["store"], "filter": [{"col": "store", "op": "in", "value": ["North", "South"]}],
+             "measures": [{"fn": "sum", "col": "sales", "as": "s"}]}
+    answer = ask(session, session.load(path), "What is the ratio of sales between North and South?", {"steps": [apart]},
+                 {"steps": [{"id": "a", "measures": [
+                     {"fn": "sum", "col": "sales", "as": "n", "filter": NORTH},
+                     {"fn": "sum", "col": "sales", "as": "s", "filter": [{**NORTH[0], "value": "South"}]}],
+                     "compute": [{"as": "r", "op": "div", "left": "n", "right": "s"}]}]})
+    assert "asks for a ratio" in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"

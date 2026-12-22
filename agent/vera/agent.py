@@ -416,7 +416,7 @@ class Agent:
         for found in (ranked_amounts(run.plan, report), counted_for_read(question, run.plan, report),
                       added_instead_of_compared(question, run.plan, report),
                       not_averaged(question, run.plan, report),
-                      left_apart(question, run.plan, run.result.rows),
+                      left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, run.result.rows)):
             if found:
                 doubts.append(found)

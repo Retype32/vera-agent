@@ -192,9 +192,14 @@ _ADDED = re.compile(r"\b(?:sum|total|combined total) of\b.+\band\b", re.IGNORECA
 _SUBTRACTED = re.compile(r"\bdifference (?:between|in)\b.+\b(?:and|between)\b", re.IGNORECASE)
 
 
-def left_apart(question: str, plan: dict[str, Any], rows: list[list[Any]]) -> dict[str, str] | None:
-    """Two figures given where the question asks for their sum or their difference."""
+def left_apart(question: str, plan: dict[str, Any], report: Report,
+               rows: list[list[Any]]) -> dict[str, str] | None:
+    """Two figures given where the question asks for their sum, their difference or their ratio."""
     step = _final(plan)
+    if re.search(r"\bratio\b", question, re.IGNORECASE) and not any(s.get("compute") for s in plan["steps"]) \
+            and not any(re.search(r"ratio\b", f"{c.header} {c.label}", re.IGNORECASE) for c in report.profile.columns):
+        return _issue("left_apart", "The question asks for a ratio, and the plan gives no division. Give each side its "
+                                    "own measure with its own \"filter\", then use \"compute\" with op \"div\".")
     if len(rows) != 1 or step.get("group_by") or len(step.get("measures") or []) != 2 \
             or any(s.get("compute") for s in plan["steps"]):
         return None
