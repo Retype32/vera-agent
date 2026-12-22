@@ -47,7 +47,7 @@ export const api = {
   upload: (file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return call<Report>("/api/reports", { method: "POST", body: form });
+    return call<Report & { others?: Report[] }>("/api/reports", { method: "POST", body: form });
   },
   ask: (id: string, question: string) => call<Answer>(`/api/reports/${id}/ask`, json({ question })),
   investigate: (id: string, question: string, maxSteps = 4) =>

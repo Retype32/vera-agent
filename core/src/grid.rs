@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use calamine::{open_workbook_auto, Data, Reader};
+use calamine::{open_workbook_auto, Data, Reader, Sheets};
 use chrono::{NaiveDate, NaiveDateTime};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +69,24 @@ pub struct Grid {
     pub sheet: Option<String>,
     /// "xlsx", "xls", "ods", "csv".
     pub format: String,
+    /// Cells the file says are merged into one. The first holds the text, the others are
+    /// empty. A CSV cannot say this, so there it is worked out from the blanks.
+    pub merges: Vec<Merge>,
+}
+
+/// A block of merged cells: first and last row and column, counted from 0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Merge {
+    pub top: usize,
+    pub left: usize,
+    pub bottom: usize,
+    pub right: usize,
+}
+
+impl Merge {
+    pub fn covers(&self, row: usize, col: usize) -> bool {
+        (self.top..=self.bottom).contains(&row) && (self.left..=self.right).contains(&col)
+    }
 }
 
 impl Grid {
@@ -81,7 +99,7 @@ impl Grid {
         for row in &mut rows {
             row.resize(width, Cell::Empty);
         }
-        Grid { rows, sheet, format: format.to_string() }
+        Grid { rows, sheet, format: format.to_string(), merges: Vec::new() }
     }
 
     /// Read a file, choosing the reader from its extension.
@@ -140,7 +158,40 @@ impl Grid {
             row.extend(raw.iter().map(convert));
             rows.push(row);
         }
-        Ok(Grid::square(rows, Some(chosen), ext))
+        // A file whose merged cells cannot be listed is still read, as if it had none.
+        let listed = match &mut book {
+            Sheets::Xlsx(b) => b.merge_cells_by_sheet_name(&chosen).unwrap_or_default(),
+            Sheets::Xls(b) => b.merge_cells_by_sheet_name(&chosen).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let mut grid = Grid::square(rows, Some(chosen), ext);
+        let (height, width) = (grid.rows.len(), grid.width());
+        grid.merges = listed
+            .iter()
+            .filter(|d| (d.start.0 as usize) < height && (d.start.1 as usize) < width)
+            .map(|d| Merge {
+                top: d.start.0 as usize,
+                left: d.start.1 as usize,
+                bottom: (d.end.0 as usize).min(height - 1),
+                right: (d.end.1 as usize).min(width - 1),
+            })
+            .collect();
+        Ok(grid)
+    }
+
+    /// The same sheet with everything outside the given rows and columns left empty, so
+    /// that what is kept is still at its own row number and column letter.
+    pub fn only(&self, rows: std::ops::Range<usize>, cols: std::ops::Range<usize>) -> Grid {
+        let mut kept = self.clone();
+        for (r, row) in kept.rows.iter_mut().enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                if !rows.contains(&r) || !cols.contains(&c) {
+                    *cell = Cell::Empty;
+                }
+            }
+        }
+        kept.merges.retain(|m| rows.contains(&m.top) && cols.contains(&m.left));
+        kept
     }
 
     pub fn from_csv_bytes(bytes: &[u8]) -> Grid {

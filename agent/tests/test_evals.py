@@ -286,10 +286,10 @@ def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
     assert len(list(output.glob("*.jsonl"))) == 6 and "comparison" in result
 
 
-def test_the_evaluation_reports_two_row_headers_and_two_table_sheets():
+def test_the_evaluation_reports_the_harder_layouts():
     text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
     assert "## Harder layouts" in text
-    assert "| two_row | 1 | 1 read right |" in text
-    assert "| stacked | 1 | 1 refused |" in text
-    assert "| beside | 1 | 1 refused |" in text
-    assert "3 questions on two-row headers: 3 right, 0 wrong, 0 declined." in text
+    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("greek", 2)):
+        assert f"| {variant} | 1 | 1 | {questions} | 0 | 0 |" in text
+    for variant in ("stacked", "beside"):
+        assert f"| {variant} | 1 | 1 |" in text

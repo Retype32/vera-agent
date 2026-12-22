@@ -21,19 +21,20 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from vera import synth
 from vera.agent import MAX_REPAIRS, Agent, Answer
+from vera.core import SeveralTables
 from vera.evals import arms
 from vera.evals.grading import GRADER_VERSION, grade_cells
 from vera.evals.grading import TOLERANCE as TOLERANCE
 from vera.planner.base import Planner
 from vera.planner.llm import LLMPlanner
-from vera.report import Report, ingest
+from vera.report import Report, ingest, ingest_all
 from vera.store import Store, quote
 
 #: Locked test seed: never used to craft prompts, examples, or training data.
@@ -200,41 +201,44 @@ def _iter_llm_planners(planner: Any) -> list[LLMPlanner]:
 
 def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[int], families: Sequence[str],
                     per_family: int) -> list[str]:
-    """Two-row headers must be read and two-table sheets refused; reported apart from the main question set."""
+    """Deep, foreign and year headings, and two tables on a sheet; reported apart from the main question set."""
     tally: dict[str, Counter] = {v: Counter() for v in synth.HARD_LAYOUTS}
-    answers: Counter = Counter()
     for seed in seeds:
         for family in families:
             for k in range(per_family):
                 truth = synth.make(family, seed * 1000 + k)
                 for variant in synth.HARD_LAYOUTS:
                     written = synth.write(truth, variant, folder, f"{seed}_{family}_{k}_{variant}")
-                    tally[variant]["files"] += 1
-                    refused = variant in synth.REFUSED_LAYOUTS
+                    counts = tally[variant]
+                    counts["files"] += 1
+                    split = variant in synth.SPLIT_LAYOUTS
                     try:
-                        report = ingest(store, written.path, use_library=False)
-                    except Exception as exc:  # noqa: BLE001 - a file that cannot be read is a result
-                        tally[variant]["ok"] += refused and "more than one table" in str(exc)
-                        if not refused:
-                            answers["declined"] += len(written.truth.questions)
+                        found = ingest_all(store, written.path, use_library=False)
+                        if split:
+                            # Without a choice the sheet must be refused: mixing the two gives wrong totals.
+                            with suppress(SeveralTables):
+                                ingest(store, written.path, use_library=False)
+                                counts["mixed"] += 1
+                    except Exception:  # noqa: BLE001 - a file that cannot be read is a result
+                        counts["declined"] += len(written.truth.questions)
                         continue
-                    if refused:
-                        continue
+                    report = found[0]
                     report.profile.row_label = written.truth.row_label
-                    tally[variant]["ok"] += all(grade_reading(store, report, written).values())
+                    counts["ok"] += (len(found) == (2 if split else 1) and not counts["mixed"]
+                                     and all(grade_reading(store, report, written).values())
+                                     and (not split or found[1].rows == len(synth.STAFF)))
                     for question in written.truth.questions:
                         answer = agent.ask(report, question.text)
                         # Asking which column is meant is the right reply to an ambiguous question.
                         asked_back = question.tier == "ambiguous" and answer.status == "clarify"
-                        answers["right" if asked_back else grade_answer(question, answer)] += 1
+                        counts["right" if asked_back else grade_answer(question, answer)] += 1
     lines = ["", "## Harder layouts", "",
-             "A header of two rows has to be read. A sheet with two tables has to be refused, not mixed.", "",
-             "| layout | files | outcome |", "|---|---|---|"]
+             "Headings two and three rows deep, years as headings, Greek headings, and two tables on one sheet. "
+             "The two tables have to be read apart, and never mixed.", "",
+             "| layout | files | read right | questions right | wrong | declined |", "|---|---|---|---|---|---|"]
     for variant, counts in tally.items():
-        done = "refused" if variant in synth.REFUSED_LAYOUTS else "read right"
-        lines.append(f"| {variant} | {counts['files']} | {counts['ok']} {done} |")
-    lines += ["", f"{sum(answers.values())} questions on two-row headers: {answers['right']} right, "
-                  f"{answers['wrong']} wrong, {answers['declined']} declined."]
+        lines.append(f"| {variant} | {counts['files']} | {counts['ok']} | {counts['right']} | {counts['wrong']} "
+                     f"| {counts['declined']} |")
     return lines
 
 

@@ -288,9 +288,9 @@ pub struct Checked {
 
 fn is_ident(s: &str) -> bool {
     let mut chars = s.chars();
-    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_')
-        && s.len() <= 48
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    matches!(chars.next(), Some(c) if (c.is_alphabetic() && !c.is_uppercase()) || c == '_')
+        && s.chars().count() <= 64
+        && chars.all(|c| (c.is_alphanumeric() && !c.is_uppercase()) || c == '_')
 }
 
 fn distance(a: &str, b: &str) -> usize {

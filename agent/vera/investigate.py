@@ -181,7 +181,7 @@ def _extract_scope_filters(report: Report, question: str) -> tuple[list[dict[str
             continue
         for val in sorted(c.values, key=lambda v: -len(str(v))):
             s = str(val).strip()
-            if len(s) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(s.lower())}(?![a-z0-9])", q):
+            if len(s) >= 2 and re.search(rf"(?<!\w){re.escape(s.lower())}(?!\w)", q):
                 filters.append({"col": c.name, "op": "eq", "value": int(val) if c.type == "int" else val})
                 notes.append(f"{c.label or c.name} = {val}")
                 break

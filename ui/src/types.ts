@@ -52,7 +52,7 @@ export interface Profile {
 }
 
 export interface Layout {
-  source: { file: string; format: string; sheet: string | null; rows: number; cols: number };
+  source: { file: string; format: string; sheet: string | null; table?: number; rows: number; cols: number };
   title: string | null;
   metadata: { key: string; value: string; row: number }[];
   header_row: number;

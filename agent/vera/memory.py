@@ -46,7 +46,7 @@ from vera.insights import Brief
 from vera.paths import work_dir
 from vera.planner.base import Planner, Turn
 from vera.profile import Profile
-from vera.report import Report, ingest, report_id
+from vera.report import Report, ingest_all, report_id
 from vera.retrieve import MIN_DENSE_COSINE, Embedder, choose_embedder, rrf_fuse
 from vera.store import Store, plain, quote
 
@@ -86,7 +86,7 @@ _SCHEMA = [
 def terms(text: str) -> list[str]:
     """The words of `text` worth indexing or searching for."""
     found = []
-    for word in re.split(r"[^a-z0-9]+", str(text).lower()):
+    for word in re.split(r"[\W_]+", str(text).lower()):
         if len(word) >= 2 and word not in _STOP and word not in found:
             found.append(word)
     return found
@@ -204,20 +204,22 @@ class Memory:
                 continue
             started = time.perf_counter()
             try:
-                report = ingest(self.store, path, name, use_library, content=content)
+                found = ingest_all(self.store, path, name, use_library, content=content)
             except CoreError as exc:
                 done.append(Remembered(None, path.name, name, "skipped", str(exc)))
                 continue
-            if not report.rows:
-                self.store.db.execute(f"DROP TABLE IF EXISTS {quote(report.table)}")
-                done.append(Remembered(None, path.name, name, "skipped", "no table with data rows was found"))
-                continue
-            categories = categorize(report.profile, report.file_name)
-            brief = insights.build(self.store, report, categories=categories)
-            seconds = time.perf_counter() - started
-            self._save(report, digest, name, categories, brief, seconds)
-            done.append(Remembered(report.id, path.name, name, "new", "", report.rows, categories.report,
-                                   round(seconds, 3)))
+            for number, report in enumerate(found, start=1):
+                part = name if len(found) == 1 else f"{name + ' ' if name else ''}table {number}"
+                if not report.rows:
+                    self.store.db.execute(f"DROP TABLE IF EXISTS {quote(report.table)}")
+                    done.append(Remembered(None, path.name, part, "skipped", "no table with data rows was found"))
+                    continue
+                categories = categorize(report.profile, report.file_name)
+                brief = insights.build(self.store, report, categories=categories)
+                seconds = time.perf_counter() - started
+                self._save(report, digest, part, categories, brief, seconds)
+                done.append(Remembered(report.id, path.name, part, "new", "", report.rows, categories.report,
+                                       round(seconds, 3)))
         return done
 
     def _save(self, report: Report, digest: str, sheet: str | None, categories: Categories, brief: Brief,

@@ -34,8 +34,9 @@ export function App() {
     setBusy(true);
     setError(null);
     try {
-      const report = await api.upload(file);
-      setReports((all) => [...all.filter((r) => r.id !== report.id), report]);
+      const { others = [], ...report } = await api.upload(file);
+      const found = [report, ...others];
+      setReports((all) => [...all.filter((r) => found.every((f) => f.id !== r.id)), ...found]);
       setCurrent(report.id);
       setMode("workspace");
       setTab("reading");
@@ -119,7 +120,8 @@ export function App() {
               <button key={r.id} className={r.id === current ? "chip on" : "chip"} onClick={() => setCurrent(r.id)}>
                 <strong>{r.profile.title ?? r.file_name}</strong>
                 <span>
-                  {r.file_name} · {plural(r.rows, "row")}
+                  {r.file_name}
+                  {r.layout.source.table ? ` · table ${r.layout.source.table}` : ""} · {plural(r.rows, "row")}
                 </span>
               </button>
             ))}

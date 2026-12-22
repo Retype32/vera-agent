@@ -167,10 +167,11 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
             path.write_bytes(content)
             with session_lock:
                 try:
-                    report = session.load(path)
+                    first, *others = session.load_all(path)
                 except CoreError as exc:
                     raise HTTPException(422, f"I could not read a table from that file: {exc}") from exc
-                return report.to_dict()
+                # A sheet can hold several tables. Each is a report of its own, to be asked separately.
+                return first.to_dict() | {"others": [r.to_dict() for r in others]}
 
     @app.post("/api/demo")
     def demo() -> dict[str, Any]:

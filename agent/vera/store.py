@@ -24,12 +24,13 @@ SQL_TYPES = {
     "bool": "BOOLEAN",
     "text": "VARCHAR",
 }
-_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+#: Letters of any alphabet, digits and underscores: nothing that could end a quoted name.
+_IDENT = re.compile(r"[^\W\d]\w*")
 
 
 def quote(name: str) -> str:
     """A column or table name as an SQL identifier. Names that are not plain are refused."""
-    if not _IDENT.match(name):
+    if not _IDENT.fullmatch(name):
         raise ValueError(f"not a usable name: {name!r}")
     return f'"{name}"'
 

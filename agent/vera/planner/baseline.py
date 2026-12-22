@@ -98,7 +98,7 @@ def _number(text: str) -> float | int:
 
 def _phrases(column: ColumnProfile) -> list[str]:
     raw = [column.name.replace("_", " "), column.header, column.label, *column.synonyms]
-    cleaned = {re.sub(r"[^a-z0-9 ]+", " ", p.lower()).strip() for p in raw if p}
+    cleaned = {re.sub(r"[\W_]+", " ", p.lower()).strip() for p in raw if p}
     phrases = {re.sub(r"\s+", " ", p) for p in cleaned if len(p) >= 2}
     if "_" in column.name:
         phrases.add(column.name)  # as Vera writes it when two columns share a header: "sales_2"
@@ -135,13 +135,13 @@ class _Reading:
                     continue
                 values.append((text, column, value))
         for text, column, value in sorted(values, key=lambda v: -len(v[0])):
-            for match in re.finditer(rf"(?<![a-z0-9]){re.escape(text)}(?![a-z0-9])", self.q):
+            for match in re.finditer(rf"(?<!\w){re.escape(text)}(?!\w)", self.q):
                 if self.free(*match.span()):
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column, value))
         named = [(phrase, column) for column in columns for phrase in _phrases(column)]
         for phrase, column in sorted(named, key=lambda p: -len(p[0])):
-            for match in re.finditer(rf"(?<![a-z0-9]){re.escape(phrase)}(?:e?s)?(?![a-z0-9])", self.q):
+            for match in re.finditer(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", self.q):
                 if self.free(*match.span()):
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column))
@@ -178,7 +178,8 @@ class _Reading:
 
 
 def _alias(prefix: str, name: str) -> str:
-    return f"{prefix}_{name}"[:40].rstrip("_")
+    """A short name for a result. A long one keeps its end: joined headings differ there."""
+    return f"{prefix}_{name[-(39 - len(prefix)):].strip('_')}"
 
 
 class BaselinePlanner:
@@ -308,7 +309,7 @@ class BaselinePlanner:
                     or column.name in filtered_cols:
                 continue
             neg_follow = re.match(
-                r"\s+(?:is\s+)?(?:not\s+|!=\s*|<> ?)(?:called\s+|named\s+)?([a-z0-9][\w\-]*)",
+                r"\s+(?:is\s+)?(?:not\s+|!=\s*|<> ?)(?:called\s+|named\s+)?([^\W_][\w\-]*)",
                 q[mention.end:],
             )
             if neg_follow and neg_follow.group(1) not in _STOP:
@@ -321,7 +322,7 @@ class BaselinePlanner:
                                       "value": int(word) if column.type == "int" and word.isdigit() else word})
                     filtered_cols.add(column.name)
                     continue
-            following = re.match(r"\s+(?:is |= ?|of |called |named )?([a-z0-9][\w\-]*)", q[mention.end:])
+            following = re.match(r"\s+(?:is |= ?|of |called |named )?([^\W_][\w\-]*)", q[mention.end:])
             if not following or following.group(1) in _STOP:
                 continue
             start = mention.end + following.start(1)
@@ -387,7 +388,7 @@ class BaselinePlanner:
 
         # Anything left unexplained means the question was not understood: say so, do not guess.
         own = {profile.row_label.lower(), profile.row_label.lower() + "s"} | set(profile.row_label.lower().split())
-        for word in re.finditer(r"[a-z0-9][a-z0-9'\-]*", q):
+        for word in re.finditer(r"[^\W_][\w'\-]*", q):
             token = word.group(0)
             if r.free(*word.span()) and token not in _STOP and token not in own \
                     and token.rstrip("s") not in own:
@@ -425,7 +426,10 @@ class BaselinePlanner:
                     if (fn, m.column.name) not in seen_specs:
                         seen_specs.add((fn, m.column.name))
                         prefix = {"sum": "total", "avg": "average", "median": "median"}[fn]
-                        measure_specs.append({"fn": fn, "col": m.column.name, "as": _alias(prefix, m.column.name)})
+                        alias = _alias(prefix, m.column.name)
+                        if any(spec["as"] == alias for spec in measure_specs):
+                            alias = f"{alias[:37]}_{len(measure_specs) + 1}"
+                        measure_specs.append({"fn": fn, "col": m.column.name, "as": alias})
 
         if groups:
             step["group_by"] = groups

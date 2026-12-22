@@ -395,16 +395,16 @@ def intent(question: str) -> tuple[str, set[str]] | None:
 
 def _phrases(column: ColumnProfile) -> list[str]:
     raw = [column.name.replace("_", " "), column.header, column.label, *column.synonyms]
-    return sorted({re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", p.lower())).strip() for p in raw if p},
+    return sorted({re.sub(r"\s+", " ", re.sub(r"[\W_]+", " ", p.lower())).strip() for p in raw if p},
                   key=len, reverse=True)
 
 
 def mentioned(question: str, report: Report) -> tuple[str | None, list[str]]:
     """The measure and the groups a question names, by the columns' own words."""
-    text = " " + re.sub(r"[^a-z0-9 ]+", " ", question.lower()) + " "
+    text = " " + re.sub(r"[\W_]+", " ", question.lower()) + " "
     measure, groups = None, []
     for column in report.profile.columns:
-        if any(len(p) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(p)}s?(?![a-z0-9])", text)
+        if any(len(p) >= 3 and re.search(rf"(?<!\w){re.escape(p)}s?(?!\w)", text)
                for p in _phrases(column)):
             if column.role == "measure" and measure is None:
                 measure = column.name

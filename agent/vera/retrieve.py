@@ -48,7 +48,7 @@ class HashEmbedder:
         vectors: list[list[float]] = []
         for text in texts:
             vec = [0.0] * self.dim
-            tokens = re.findall(r"[a-z0-9]+", str(text).lower())
+            tokens = re.findall(r"[^\W_]+", str(text).lower())
             for tok in tokens:
                 if len(tok) < 2:
                     continue

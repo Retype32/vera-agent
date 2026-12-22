@@ -14,7 +14,7 @@ from vera.llm.ollama import ModelError, Ollama
 from vera.planner.base import Planner, Proposal, Turn
 from vera.planner.baseline import BaselinePlanner
 from vera.planner.llm import LLMPlanner
-from vera.report import Report, ingest
+from vera.report import Report, ingest, ingest_all
 from vera.store import Store
 
 #: Questions that refer back to an earlier turn belong to the conversational model, not stateless rules.
@@ -82,8 +82,15 @@ class Session:
         self.session_id: str = uuid.uuid4().hex[:10]
         self._turns: dict[str, int] = {}
 
-    def load(self, path: Path, sheet: str | None = None, use_library: bool = True) -> Report:
-        report = ingest(self.store, path, sheet, use_library)
+    def load(self, path: Path, sheet: str | None = None, use_library: bool = True,
+             table: int | None = None) -> Report:
+        return self._keep(ingest(self.store, path, sheet, use_library, number=table))
+
+    def load_all(self, path: Path, sheet: str | None = None, use_library: bool = True) -> list[Report]:
+        """Every table on the sheet, each as a report of its own."""
+        return [self._keep(report) for report in ingest_all(self.store, path, sheet, use_library)]
+
+    def _keep(self, report: Report) -> Report:
         self.reports[report.id] = report
         self.history.setdefault(report.id, [])
         return report
