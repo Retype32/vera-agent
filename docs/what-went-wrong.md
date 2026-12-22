@@ -53,7 +53,8 @@ measurement said the opposite: with checked plans a small model was wrong on 19 
 freely on 8. Asked about two states the table did not list, it made a valid plan about something else. The checker
 had proved that the plan could run, and nobody had asked whether it was about the question. **Now** every name and
 number in the question must appear in the plan or its result. On 40 fresh questions wrong answers went from 9 to 6.
-[The numbers](benchmarks.md#5-real-published-tables) also show what this does not solve.
+A later round, on other questions, went after the declined ones and
+brought right answers from 10 to 17 of 40. [The numbers](benchmarks.md#5-real-published-tables) also show what this does not solve.
 
 ## A benchmark that marked its own homework
 

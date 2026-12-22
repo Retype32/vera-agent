@@ -41,10 +41,11 @@ checking turns wrong answers into declined ones; on real tables it does so only 
 | 600 questions on made-up reports, rules only | 92.7% | 0.0% | 7.3% |
 | 100 questions on ten other subjects, rules only | 80.0% | 0.0% | 20.0% |
 | 100 made-up pairs of versions, every planted edit found | 100 | 0 | 0 |
-| 40 questions by other people on real published tables, `qwen3.5:4b` | 25.0% | 15.0% | 60.0% |
+| 40 questions by other people on real published tables, `qwen3.5:4b` | 42.5% | 20.0% | 37.5% |
+| the same 40, the model writing SQL on its own | 22.5% | 17.5% | 60.0% |
 
 The first two sets were written by the author of Vera, so they show what it does on the layouts and wordings it was
-built for. The last row shows the limit: on hard tables a small model still misreads questions, and a plan that
+built for. The last two rows show the gain over plain SQL, and the limit: on hard tables a small model still misreads questions, and a plan that
 passes the checks can answer the wrong one. [All measurements, their limits and how to repeat them](docs/benchmarks.md)
 
 ## Try it
