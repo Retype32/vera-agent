@@ -246,3 +246,32 @@ export interface CaseFile {
   seconds: number;
 }
 
+
+export type ChangeKind = "new" | "missing" | "changed" | "moved";
+
+export interface Change {
+  kind: ChangeKind;
+  key: Cell[];
+  before: string | null;
+  after: string | null;
+  effect: string;
+  before_row: number | null;
+  after_row: number | null;
+  other: [string, Cell, Cell][];
+}
+
+export interface Comparison {
+  before: string;
+  after: string;
+  measure: string;
+  key: string[];
+  total_before: string;
+  total_after: string;
+  change: string;
+  parts: Record<ChangeKind, { rows: number; effect: string }>;
+  unchanged: number;
+  changes: Change[];
+  by: string | null;
+  groups: Cell[][];
+  notes: string[];
+}

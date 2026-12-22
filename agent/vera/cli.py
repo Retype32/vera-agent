@@ -4,6 +4,7 @@
     vera ask FILE "QUESTION"       one question, with the work shown
     vera chat FILE                 a conversation about the report
     vera audit FILE                things in the report worth a look
+    vera compare BEFORE AFTER      what changed between two versions, adding up to the change in the total
     vera brief FILE                a manager's brief: totals, who leads, the trend, what needs a look
     vera remember FILE…            keep every sheet of each file in memory, for later questions
     vera memory list|show|search|ask|export|forget    what is remembered, and getting it back
@@ -151,6 +152,27 @@ def _memory_command(args: argparse.Namespace) -> int:
         memory.close()
 
 
+def _compare_command(args: argparse.Namespace) -> int:
+    from vera.compare import KINDS, compare
+
+    session = Session(choose_planner("baseline"))
+    try:
+        before, after = (session.load(f, args.sheet, table=args.table) for f in (args.before, args.after))
+        found = compare(session.store, before, after, key=args.key, measure=args.measure, by=args.by)
+    except (CoreError, OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(found.to_dict(), indent=2))
+        return 0
+    print(found.text)
+    if found.groups:
+        print("\n" + show_table([found.by, "before", "after", "change", *KINDS], found.groups))
+    for note in found.notes:
+        print(f"({note})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vera", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -168,6 +190,15 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--work", action="store_true", help="show the plan and the SQL")
         if name in ("read", "ask", "audit", "brief", "investigate"):
             sub.add_argument("--json", action="store_true")
+    versions = commands.add_parser("compare", help="what changed between two versions of a report")
+    versions.add_argument("before", type=Path)
+    versions.add_argument("after", type=Path)
+    versions.add_argument("--key", action="append", help="a column that names each row (repeat to combine columns)")
+    versions.add_argument("--measure", help="the amount to explain (default: the report's main one)")
+    versions.add_argument("--by", help="also split the change by this column")
+    versions.add_argument("--sheet")
+    versions.add_argument("--table", type=int, help="which table, on a sheet that holds several")
+    versions.add_argument("--json", action="store_true")
     remember = commands.add_parser("remember", help="keep reports in memory")
     remember.add_argument("files", type=Path, nargs="+")
     remember.add_argument("--sheet", action="append", help="only this sheet (may be given more than once)")
@@ -375,6 +406,9 @@ def main(argv: list[str] | None = None) -> int:
         except (KeyError, ValueError) as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2
+
+    if args.command == "compare":
+        return _compare_command(args)
 
     session = Session(choose_planner(getattr(args, "planner", None) or "baseline")
                       if args.command in ("read", "audit", "brief") else choose_planner(args.planner))

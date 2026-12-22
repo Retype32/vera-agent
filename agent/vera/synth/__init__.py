@@ -24,7 +24,7 @@ import json
 import random
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -317,6 +317,58 @@ def make(family: str, seed: int, n: int | None = None) -> Truth:
 
 
 # ---------------------------------------------------------------- writing --
+
+#: What names each row in the families whose rows have a name of their own.
+ROW_NAMES = {"deposits": "Seal", "stock": "SKU", "ledger": "Reference", "expenses": "Claim No"}
+
+
+@dataclass
+class Pair:
+    """Two versions of a report, and the edits that lead from the first to the second."""
+
+    before: Truth
+    after: Truth
+    key: str
+    measure: str
+    #: Row name → change in the measure, for each kind of edit.
+    planted: dict[str, dict[str, Decimal]]
+
+
+def make_pair(family: str, seed: int) -> Pair:
+    """A later version of a report: rows added, dropped, corrected and moved, and the order shuffled."""
+    rng = random.Random(f"pair:{family}:{seed}")
+    whole = make(family, seed)
+    key = ROW_NAMES[family]
+    measure = {"deposits": "Counted", "stock": "Stock Value", "ledger": "Charged", "expenses": "Gross"}[family]
+    rows = [dict(r) for r in whole.rows]
+    rng.shuffle(rows)
+    counts = {kind: rng.randrange(0, 5) for kind in ("new", "missing", "changed", "moved")}
+    picked, start = {}, 0
+    for kind, count in counts.items():
+        picked[kind], start = rows[start:start + count], start + count
+    names = {kind: {r[key] for r in chosen} for kind, chosen in picked.items()}
+    planted: dict[str, dict[str, Decimal]] = {
+        "new": {r[key]: Decimal(str(r[measure])) for r in picked["new"]},
+        "missing": {r[key]: -Decimal(str(r[measure])) for r in picked["missing"]}, "changed": {}, "moved": {}}
+    groups = sorted({r[whole.group] for r in rows})
+    after = []
+    for row in rows:
+        later = dict(row)
+        if row[key] in names["missing"]:
+            continue
+        if row[key] in names["changed"]:
+            by = Decimal(rng.choice([-500, -20, 1, 90, 2500])) + Decimal(rng.randrange(1, 100)) / 100
+            later[measure] = Decimal(str(row[measure])) + by
+            planted["changed"][row[key]] = by
+        elif row[key] in names["moved"]:
+            later[whole.group] = rng.choice([g for g in groups if g != row[whole.group]])
+            planted["moved"][row[key]] = Decimal(0)
+        after.append(later)
+    before = [r for r in rows if r[key] not in names["new"]]
+    rng.shuffle(before)
+    return Pair(replace(whole, rows=before, questions=[]), replace(whole, rows=after, questions=[]), key, measure,
+                planted)
+
 
 def _totals(t: Truth, rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {c.header: sum((r[c.header] for r in rows), type(rows[0][c.header])(0))

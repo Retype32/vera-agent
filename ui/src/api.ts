@@ -2,6 +2,7 @@ import type {
   Answer,
   CaseFile,
   Cell,
+  Comparison,
   Finding,
   MemoryBrief,
   MemoryColumn,
@@ -60,6 +61,11 @@ export const api = {
     call<SolveResult>(
       `/api/reports/${id}/solve`,
       json({ column, target, tolerance: tolerance || null, max_items: maxItems }),
+    ),
+  compare: (before: string, after: string, key: string[], measure: string, by: string) =>
+    call<Comparison>(
+      "/api/compare",
+      json({ before, after, key: key.length ? key : null, measure: measure || null, by: by || null }),
     ),
   memoryInfo: () => call<MemoryInfo>("/api/memory/info"),
   memoryList: () => call<RememberedReport[]>("/api/memory"),

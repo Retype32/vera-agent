@@ -28,6 +28,7 @@ from typing import Any
 
 from vera import synth
 from vera.agent import MAX_REPAIRS, Agent, Answer
+from vera.compare import compare
 from vera.core import SeveralTables
 from vera.evals import arms
 from vera.evals.grading import GRADER_VERSION, grade_cells
@@ -268,6 +269,41 @@ def _rows_or_things(store: Store, agent: Agent, folder: Path, seeds: Sequence[in
     return lines
 
 
+def compare_pairs(store: Store, folder: Path, pairs: int, seed: int = TEST_SEED) -> Counter:
+    """Made-up pairs of versions with known edits: is every edit found, as what it is, and nothing else?"""
+    counts: Counter = Counter(pairs=pairs)
+    families = list(synth.ROW_NAMES)
+    for k in range(pairs):
+        pair = synth.make_pair(families[k % len(families)], seed * 1000 + k)
+        variant = synth.VARIANTS[k % len(synth.VARIANTS)]
+        before, after = (ingest(store, synth.write(t, variant, folder, f"pair_{k}_{name}").path, use_library=False)
+                         for name, t in (("before", pair.before), ("after", pair.after)))
+        measure = next(c.name for c in before.profile.columns if c.header == pair.measure)
+        found = compare(store, before, after, measure=measure)
+        got: dict[str, dict[str, Decimal]] = {kind: {} for kind in pair.planted}
+        for change in found.changes:
+            got[change.kind][str(change.key[0])] = Decimal(change.effect)
+        edits = sum(len(v) for v in pair.planted.values())
+        counts["edits"] += edits
+        counts["found"] += sum(1 for kind, rows in pair.planted.items() for name, effect in rows.items()
+                               if got[kind].get(name) == effect)
+        counts["invented"] += max(0, len(found.changes) - edits)
+        truth = [sum((Decimal(str(r[pair.measure])) for r in t.rows), Decimal(0)) for t in (pair.before, pair.after)]
+        counts["exact"] += (got == pair.planted and Decimal(found.total_before) == truth[0]
+                            and Decimal(found.total_after) == truth[1])
+    return counts
+
+
+def _two_versions(store: Store, folder: Path, pairs: int = 100) -> list[str]:
+    counts = compare_pairs(store, folder, pairs)
+    return ["", "## Two versions of a report", "",
+            "Rows added, dropped, corrected and moved between two made-up files in every layout. A pair is right when "
+            "every edit is found with its exact effect, nothing else is reported, and both totals are right.", "",
+            "| pairs | right | edits planted | edits found | invented |", "|---|---|---|---|---|",
+            f"| {counts['pairs']} | {counts['exact']} | {counts['edits']} | {counts['found']} "
+            f"| {counts['invented']} |"]
+
+
 def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
              folder: Path | None = None, *, seeds: Sequence[int] | None = None,
              families: Sequence[str] | None = None, log: Path | None = None,
@@ -420,6 +456,8 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                       if arm == "plan" else [])
             if arm == "plan" and "sales" in chosen_families:
                 harder += _rows_or_things(store, agent, base / "harder", chosen_seeds, per_family)
+            if arm == "plan" and families is None and per_family >= 4:
+                harder += _two_versions(store, base / "pairs")
     finally:
         for node, prev in pinned:
             node.today = prev

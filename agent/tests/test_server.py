@@ -117,3 +117,15 @@ def test_synthetic_demo_runs_real_reader_checker_and_audit(client):
     assert all(a["claims"] and a["trace"] for a in answers[:3])
     findings = client.get(f"/api/reports/{report['id']}/audit").json()
     assert any(f["rule"] == "duplicate_rows" and f["rows"] == [8, 9] for f in findings)
+
+
+def test_two_versions_are_compared_and_a_missing_key_is_asked_for(client, report_id):
+    later = SHOP.replace(SHOP.splitlines()[-1], SHOP.splitlines()[-1] + "9")
+    other = client.post("/api/reports", files={"file": ("later.csv", later.encode(), "text/csv")}).json()["id"]
+    asked = client.post("/api/compare", json={"before": report_id, "after": other, "key": ["nothing"]})
+    assert asked.status_code == 422 and "not a column of both" in asked.json()["detail"]
+    assert client.post("/api/compare", json={"before": report_id, "after": "nope"}).status_code == 404
+    columns = [c["name"] for c in client.get(f"/api/reports/{report_id}").json()["profile"]["columns"]]
+    body = client.post("/api/compare", json={"before": report_id, "after": other, "key": columns}).json()
+    assert body["before"] == "shop.csv" and body["after"] == "later.csv"
+    assert sum(float(p["effect"]) for p in body["parts"].values()) == float(body["change"])

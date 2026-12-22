@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { Ask } from "./components/Ask";
 import { Audit } from "./components/Audit";
+import { Compare } from "./components/Compare";
 import { Investigate } from "./components/Investigate";
 import { Memory } from "./components/Memory";
 import { Reading } from "./components/Reading";
@@ -9,7 +10,7 @@ import { plural } from "./format";
 import type { Answer, CaseFile, Report } from "./types";
 
 type Mode = "workspace" | "library";
-type Tab = "reading" | "ask" | "investigate" | "audit";
+type Tab = "reading" | "ask" | "investigate" | "audit" | "compare";
 
 export function App() {
   const [mode, setMode] = useState<Mode>("workspace");
@@ -202,6 +203,7 @@ export function App() {
                     ["ask", "Ask"],
                     ["investigate", "Investigate"],
                     ["audit", "Worth a look"],
+                    ["compare", "Compare"],
                   ] as const
                 ).map(([key, label]) => (
                   <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
@@ -228,6 +230,9 @@ export function App() {
                 />
               )}
               {tab === "audit" && <Audit key={report.id} report={report} />}
+              {tab === "compare" && (
+                <Compare key={report.id} report={report} others={reports.filter((r) => r.id !== report.id)} />
+              )}
             </main>
           )}
         </>

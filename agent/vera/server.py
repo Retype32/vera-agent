@@ -9,6 +9,7 @@
     GET  /api/reports/{id}/audit       things worth a look
     GET  /api/reports/{id}/rows        ?rows=11,12 → those file rows, as loaded
     POST /api/reports/{id}/solve       {"column", "target", …} → rows adding up to a figure
+    POST /api/compare                  {"before", "after", "key"?, "measure"?, "by"?} → what changed
 
     The memory: reports kept on disk between runs (see `vera.memory`).
     POST   /api/memory                 upload a workbook or CSV → every sheet remembered
@@ -40,6 +41,7 @@ from pydantic import BaseModel, Field
 from vera import audit as audits
 from vera import core
 from vera import profile as profiles
+from vera.compare import NeedsKey, compare
 from vera.core import CoreError
 from vera.demo import DEMO_QUESTIONS, load_demo
 from vera.investigate import investigate as run_investigation
@@ -94,6 +96,14 @@ class SolveRequest(BaseModel):
     target: str
     tolerance: str | None = None
     max_items: int = Field(default=3, ge=1, le=4)
+
+
+class CompareRequest(BaseModel):
+    before: str
+    after: str
+    key: list[str] | None = Field(default=None, max_length=6)
+    measure: str | None = None
+    by: str | None = None
 
 
 def create_app(session: Session | None = None, memory: Memory | None = None) -> FastAPI:
@@ -248,6 +258,15 @@ def create_app(session: Session | None = None, memory: Memory | None = None) -> 
             try:
                 return core.solve(items, body.target.replace(",", ""), body.tolerance, body.max_items)
             except CoreError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/compare")
+    def compare_reports(body: CompareRequest) -> dict[str, Any]:
+        with session_lock:
+            try:
+                return compare(session.store, report_or_404(body.before), report_or_404(body.after),
+                               key=body.key, measure=body.measure, by=body.by).to_dict()
+            except NeedsKey as exc:
                 raise HTTPException(422, str(exc)) from exc
 
     # ------------------------------------------------------------ memory --
