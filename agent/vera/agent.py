@@ -33,6 +33,7 @@ from vera.coverage import (
     not_averaged,
     overlooked,
     ranked_amounts,
+    too_fine,
     with_names,
 )
 from vera.engine import PlanRun, run_plan
@@ -425,6 +426,7 @@ class Agent:
         for found in (ranked_amounts(run.plan, report), counted_for_read(question, run.plan, report),
                       added_instead_of_compared(question, run.plan, report),
                       not_averaged(question, run.plan, report),
+                      too_fine(question, run.plan, report),
                       left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, run.result.rows)):
             if found:

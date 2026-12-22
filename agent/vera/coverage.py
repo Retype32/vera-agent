@@ -188,6 +188,24 @@ def not_averaged(question: str, plan: dict[str, Any], report: Report) -> dict[st
                                   "divide with \"compute\".")
 
 
+_PERIOD = re.compile(r"\b(?:per|by|each|every|which|what) (month|year|week|weekday)\b|\b(month|year|week)ly\b",
+                     re.IGNORECASE)
+
+
+def too_fine(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """Days given where the question asks for months, weeks or years."""
+    asked = _PERIOD.search(question)
+    if not asked or any(isinstance(g, dict) for s in plan["steps"] for g in s.get("group_by") or []):
+        return None
+    part = (asked.group(1) or asked.group(2)).lower()
+    for group in _final(plan).get("group_by") or []:
+        column = report.profile.column(group)
+        if column is not None and column.type in ("date", "datetime"):
+            return _issue("too_fine", f"The question asks by {part}, and the plan groups by the full date. Group by "
+                                      f"{{\"col\": \"{group}\", \"part\": \"{part}\"}}.")
+    return None
+
+
 _ADDED = re.compile(r"\b(?:sum|total|combined total) of\b.+\band\b", re.IGNORECASE)
 _SUBTRACTED = re.compile(r"\bdifference (?:between|in)\b.+\b(?:and|between)\b", re.IGNORECASE)
 

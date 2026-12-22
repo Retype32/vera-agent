@@ -251,3 +251,11 @@ def test_one_of_several_headings_with_the_same_ending_is_asked_about(session, tm
     assert exact.status == "answered"
     whole = ask(session, report, "How many decisions made in Leeds?", decisions("total_decisions_made"))
     assert whole.status == "answered"
+
+
+def test_per_month_is_not_answered_per_day(session, shop):
+    daily = {"steps": [{"id": "a", "group_by": ["day"], "measures": TOTAL}]}
+    monthly = {"steps": [{"id": "a", "group_by": [{"col": "day", "part": "month"}], "measures": TOTAL}]}
+    answer = ask(session, shop, "Total sales per month", daily, monthly)
+    assert '"part": "month"' in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"
