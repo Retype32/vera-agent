@@ -39,6 +39,13 @@ On real published tables, a 4-billion-parameter model often asked for a sum with
 left it out again, three times in a row. The checker did its job and nothing wrong was shown, but the question was
 lost. The format the model writes in allowed the gap. **Now** it does not: only a count may do without a column.
 
+## England, the region with the most visitors
+
+On a published table, "which region had the highest participation?" was answered with "England", which is printed
+under its own regions. Another table gave three times the number of workers, because it lists them whole, by sex and
+by race. Both figures came straight from the file. Made-up reports never had this. **Now** a row that is the sum of
+its neighbours is found by arithmetic, kept out of rankings and sums, and named in a note.
+
 ## A benchmark that marked its own homework
 
 The first scorer gave a point if the right number appeared anywhere in the answer, and the first retrieval test took

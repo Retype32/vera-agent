@@ -49,6 +49,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/audit.py` + `sql/rules/` | audit rules that run on roles |
 | `agent/vera/compare.py` | two versions of a report, matched row by row |
 | `agent/vera/counting.py` | "how many": rows, or the things they are about |
+| `agent/vera/totals.py` | totals among the rows, kept out of sums and rankings |
 | `connector/` | the tools for an assistant (MCP), a package of its own |
 | `scripts/` | the recorded demo, the folders that run without setup, fetching RealHiTBench |
 | `agent/vera/synth`, `agent/vera/evals` | made-up reports and the measurements |

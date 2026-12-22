@@ -56,6 +56,7 @@ this matters more for audit work than raw coverage does.
 | Memory & Hybrid RAG retrieval | `agent/vera/memory.py`, `retrieve.py` | built: single DuckDB file, SQL TF-IDF + Jaro-Winkler, `mem_embeddings` (`HashEmbedder` / `OllamaEmbedder`), RRF fusion; see [memory.md](memory.md) |
 | Two versions of a report | `agent/vera/compare.py` | built; 100/100 made-up pairs with planted edits; CLI, HTTP, page |
 | Rows or things | `agent/vera/counting.py` | built; asks back when a count could mean units |
+| Totals among the rows | `agent/vera/totals.py` | built; found by arithmetic or by name, kept out of sums and rankings |
 | Figures beside the right name | `answer.misplaced_figures` | built; a sieve for English word order |
 | Connector for assistants | `connector/` | built; five tools over MCP, separate package; see [connector.md](connector.md) |
 | Real tables, others' questions | `agent/vera/evals/hitbench.py` | built; RealHiTBench, fetched at run time |
@@ -257,6 +258,12 @@ cannot emit a plan about a column that is not there.
 * **"How many gadgets?" is asked back when there are units.** This check is on the plan, so it
   holds for the rules and the model alike. It costs a question to the person in cases
   where the count of rows was meant.
+* **A total among the rows is not ranked or added.** Real tables print "England" in the column
+  of its regions. A row that equals the sum of its neighbours is left out of rankings, and out
+  of sums when its parts are all there, with a note naming it. When only its name says it
+  is a total, the person is asked. Asking for that row by name still works.
+* **No matching rows is a decline.** "Nothing matches" after a misread question reads like a
+  finding. Grouped answers without rows now say what was looked for and count as declined.
 * **A figure must stand beside its own name.** `check_figures` asks whether a number exists;
   `misplaced_figures` asks whose it is. It goes by English word order, so a sentence it
   cannot follow may be sent back needlessly, which costs a retry and never a wrong figure.
