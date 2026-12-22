@@ -22,8 +22,9 @@ The folders are not signed. Windows SmartScreen and macOS Gatekeeper may warn or
 If port 8756 is taken, add `--port 8757`. Reports you keep, profiles and logs go into the folder's `work`
 directory, so keep that folder private. Vera listens on this computer only.
 
-Each folder is unpacked and used on its own system in CI: the server starts, the page loads, four questions give
-their known answers, and the audit finds the planted duplicate.
+On every push, CI unpacks the Windows and Linux folders on their own systems and uses them: the server starts, the
+page loads, four questions give their known answers, and the audit finds the planted duplicate. The macOS folder goes
+through the same test before a release. It has not been tried on a Mac yet.
 
 ## With a local language model
 

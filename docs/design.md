@@ -59,7 +59,7 @@ this matters more for audit work than raw coverage does.
 | Figures beside the right name | `answer.misplaced_figures` | built; a sieve for English word order |
 | Connector for assistants | `connector/` | built; five tools over MCP, separate package; see [connector.md](connector.md) |
 | Real tables, others' questions | `agent/vera/evals/hitbench.py` | built; RealHiTBench, fetched at run time |
-| Folders that run without setup | `scripts/package_*.py`, `release.yml` | built for Windows, macOS, Linux; each used unpacked in CI |
+| Folders that run without setup | `scripts/package_*.py`, `release.yml` | built; Windows and Linux used unpacked in CI on every push, macOS at release and not yet tried on a Mac |
 | Docker quickstart | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | built: multi-stage image + loopback-bound Compose (`127.0.0.1:8756`) |
 | Made-up data, ablations & evals | `agent/vera/synth`, `agent/vera/evals/` | built: synthetic 600Q, ablation arms (`eval-compare`), 100Q held-out + WTQ (`eval-public`), retrieval R@k (`eval-retrieval`) |
 
@@ -282,5 +282,6 @@ cannot emit a plan about a column that is not there.
 
 ## Windows, macOS, Linux
 
-CI builds a folder for each system that carries its own Python, unpacks it elsewhere, starts
-it and asks it four questions. A tag puts the folders on a draft release. They are not signed.
+CI builds a folder for Windows and Linux that carries its own Python, unpacks it elsewhere,
+starts it and asks it four questions. The macOS folder gets the same test at release or when the
+workflow is run by hand, because free Macs on GitHub are scarce; it has not run on one yet. A tag puts the folders on a draft release. They are not signed.

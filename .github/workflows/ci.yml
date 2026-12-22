@@ -3,8 +3,18 @@ name: checks
 on:
   push:
   pull_request:
-  # release.yml runs these same checks and takes the folders they build.
+  # release.yml runs these same checks, on a Mac too, and takes the folders they build.
   workflow_call:
+    inputs:
+      mac:
+        type: boolean
+        default: false
+  # Run by hand with the Mac on, before a release or after a change to the packaging.
+  workflow_dispatch:
+    inputs:
+      mac:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -15,7 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         # The older Ubuntu, so that the Linux folder also runs on systems that are not the newest.
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # No Mac on every push: GitHub had none free for 15 minutes and failed the run without
+        # starting it, which says nothing about the code.
+        os: ${{ fromJSON(inputs.mac && '["ubuntu-22.04", "windows-latest", "macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
