@@ -140,8 +140,10 @@ def grade_reading(store: Store, report: Report, written: synth.Written) -> dict[
     result["types"] = all(types)
     if result["rows"]:
         names = [by_header[c.header]["name"] for c in truth.columns]
+        # A list printed in halves has a row of each on one line of the file.
+        order = "_row, part" if "Part" in by_header else "_row"
         _, loaded = store.query(
-            f"SELECT {', '.join(quote(n) for n in names)} FROM {quote(report.table)} ORDER BY _row")
+            f"SELECT {', '.join(quote(n) for n in names)} FROM {quote(report.table)} ORDER BY {order}")
         result["cells"] = all(
             _same(row[column.header], got[i])
             for row, got in zip(written.rows, loaded, strict=True)
@@ -234,7 +236,8 @@ def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[in
                         asked_back = question.tier == "ambiguous" and answer.status == "clarify"
                         counts["right" if asked_back else grade_answer(question, answer)] += 1
     lines = ["", "## Harder layouts", "",
-             "Headings two and three rows deep, years as headings, Greek headings, and two tables on one sheet. "
+             "Headings two and three rows deep, years as headings, Greek headings, one list printed "
+             "in two halves, and two tables on one sheet. "
              "The two tables have to be read apart, and never mixed.", "",
              "| layout | files | read right | questions right | wrong | declined |", "|---|---|---|---|---|---|"]
     for variant, counts in tally.items():

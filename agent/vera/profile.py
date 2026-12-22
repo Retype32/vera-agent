@@ -314,6 +314,10 @@ def check_totals(store: Store, table: str, layout: dict) -> list[Check]:
         where, params = "", []
         if total["covers"]:
             where, params = " WHERE _row BETWEEN ? AND ?", list(total["covers"])
+        if total.get("part"):  # a list printed in halves: each half has rows and totals of its own
+            part = quote(layout["columns"][-1]["name"])
+            where += f"{' AND' if where else ' WHERE'} {part} = ?"
+            params.append(total["part"])
         _, rows = store.query(f"SELECT {sums} FROM {quote(table)}{where}", params)
         wrong = []
         for name, added in zip(names, rows[0], strict=True):

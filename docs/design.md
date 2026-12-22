@@ -343,6 +343,11 @@ cannot emit a plan about a column that is not there.
   several columns share one heading, Vera asks which.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
+* **A list printed in halves is one list.** "Part, Price, Part, Price" across a page is one long list
+  when the headings and titles agree, the first column holds names or periods, and at most one name
+  in ten stands in both halves. The halves are put under each other, a column `Part` says which half
+  a row is from, and each half is checked against its own total. The same names on both sides are a
+  comparison and stay side by side. The layout is measured as `in_parts`.
 
 ## Next steps, in order
 

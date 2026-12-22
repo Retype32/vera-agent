@@ -8,8 +8,9 @@ with semicolons, decimal commas and day-first dates.
 
 Harder layouts are kept apart, so that the question set stays the same from one
 evaluation to the next: headers of two and three rows, years as headings, headings that
-are not in English, and two tables on one sheet (one under the other, or side by side),
-which must be read apart and never mixed.
+are not in English, one list printed in two halves next to each other, which must be read as
+one, and two tables on one sheet (one under the other, or side by side), which must be read
+apart and never mixed.
 
 Every file comes with its truth: where the header is, what the columns are, every
 cell, and questions whose answers are computed here, in plain Python, from the same
@@ -33,7 +34,7 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", "in_parts", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -521,6 +522,15 @@ def _by_quarter(t: Truth) -> Truth:
     return Truth(t.family, t.title, "quarter", columns, rows, "Year", questions)
 
 
+def _in_parts(t: Truth) -> Truth:
+    """The same rows, printed in two halves next to each other: each file row holds one of either half."""
+    half = (len(t.rows) + 1) // 2
+    first = [{**r, "Part": "first"} for r in t.rows[:half]]
+    second = [{**r, "Part": "second"} for r in t.rows[half:]]
+    rows = [r for i in range(half) for r in (first[i], *second[i:i + 1])]
+    return replace(t, columns=[*t.columns, Col("Part", "text")], rows=rows)
+
+
 def _in_greek(t: Truth) -> Truth:
     """`t` cut to two labels and two amounts, headed in Greek."""
     texts = [c for c in t.columns if c.type == "text"][:2]
@@ -555,6 +565,18 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
         grid = [[t.title], [], [*kept, "2025", None, None, None, "2026", None, None, None],
                 blank + ["First Half", None, "Second Half", None] * 2, blank + plain_headers * 4]
         return grid + [[r[c.header] for c in t.columns] for r in t.rows], 5
+    if variant == "in_parts":
+        names = [c.header for c in t.columns if c.header != "Part"]
+        halves = [[r for r in t.rows if r["Part"] == part] for part in ("first", "second")]
+        printed = [[[r[h] for h in names] for r in half] for half in halves]
+        for lines, half in zip(printed, halves, strict=True):
+            totals = _totals(t, half)
+            lines.append(["Total", *(totals.get(h) for h in names[1:])])
+        blank = [None] * len(names)
+        longest = max(map(len, printed))
+        left, right = (lines + [blank] * (longest - len(lines)) for lines in printed)
+        return [[t.title], [], [*names, None, *names],
+                *([*a, None, *b] for a, b in zip(left, right, strict=True))], 3
     if variant == "year_blocks":
         grid = [[c.header for c in t.columns]]
         for i, r in enumerate(t.rows):
@@ -591,7 +613,7 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     if variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
         reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
-                   "year_blocks": _by_quarter, "greek": _in_greek}
+                   "year_blocks": _by_quarter, "greek": _in_greek, "in_parts": _in_parts}
         t = reshape[variant](t) if variant in reshape else t
         grid, header_row = _hard_grid(t, variant, amounts)
         rows = t.rows

@@ -291,7 +291,8 @@ def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
 def test_the_evaluation_reports_the_harder_layouts():
     text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
     assert "## Harder layouts" in text
-    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("year_blocks", 2), ("greek", 2)):
-        assert f"| {variant} | 1 | 1 | {questions} | 0 | 0 |" in text
+    for variant, questions, declined in (("two_row", 3, 0), ("three_row", 3, 0), ("years", 3, 0), ("year_blocks", 2, 0),
+                                         ("greek", 2, 0), ("in_parts", 23, 2)):
+        assert f"| {variant} | 1 | 1 | {questions} | 0 | {declined} |" in text
     for variant in ("stacked", "beside"):
         assert f"| {variant} | 1 | 1 |" in text

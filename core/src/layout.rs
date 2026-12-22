@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
+use crate::halves;
 use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,6 +80,8 @@ pub struct TotalRow {
     pub group: Option<String>,
     /// File rows of the data rows this subtotal covers (first, last); `None` for a grand total.
     pub covers: Option<(usize, usize)>,
+    /// The half it totals, by its value in the 'Part' column, when a list was printed in halves.
+    pub part: Option<String>,
     /// Numbers printed in the row, by column name.
     pub values: BTreeMap<String, String>,
 }
@@ -322,7 +325,7 @@ fn find_header(grid: &Grid) -> Option<(usize, f64)> {
 
 // ----------------------------------------------------------------- names --
 
-fn letter(mut index: usize) -> String {
+pub(crate) fn letter(mut index: usize) -> String {
     let mut out = String::new();
     loop {
         out.insert(0, (b'A' + (index % 26) as u8) as char);
@@ -438,15 +441,18 @@ const HEADER_REACH: usize = 4;
 
 /// The header of the table: one row, or rows of group names with the columns' own names
 /// under them ("2026" over "Q1" over "Sales" and "Cost").
-struct Header {
+#[derive(Clone)]
+pub(crate) struct Header {
     /// First and last grid rows of the header.
     top: usize,
-    bottom: usize,
+    pub(crate) bottom: usize,
+    /// The row `find_header` chose.
+    found: usize,
     /// The header of each grid column, group first ("2026 Q1 Sales"); empty where there is none.
-    texts: Vec<String>,
+    pub(crate) texts: Vec<String>,
 }
 
-fn header_text(cell: &Cell) -> String {
+pub(crate) fn header_text(cell: &Cell) -> String {
     cell_text(cell).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -593,7 +599,7 @@ fn whole_header(grid: &Grid, at: usize) -> Header {
             break;
         }
     }
-    Header { top, bottom, texts }
+    Header { top, bottom, found: at, texts }
 }
 
 // -------------------------------------------------------- a second table --
@@ -645,7 +651,7 @@ fn second_table(grid: &Grid, header: &Header) -> Option<usize> {
 
 /// Why a sheet was not read. More than one table can be read one at a time; `Rows` and
 /// `Cols` say where the second begins.
-enum Stop {
+pub(crate) enum Stop {
     Rows(usize, String),
     Cols(usize, String),
     Other(String),
@@ -667,6 +673,9 @@ fn block_start(grid: &Grid, row: usize) -> usize {
 /// Every table on the sheet, top to bottom and left to right. A sheet that cannot be cut
 /// cleanly into readable tables is an error, as it is for `analyse`.
 pub fn tables(grid: &Grid, file_name: &str) -> Result<Vec<Table>, String> {
+    if let Some(table) = halves::read(grid, file_name) {
+        return Ok(vec![table]);
+    }
     let (rows, cols) = (grid.rows.len(), grid.width());
     let (first, second, message) = match read_one(grid, file_name) {
         Ok(table) => return Ok(vec![table]),
@@ -721,7 +730,15 @@ fn refusal(where_: &str, names: &[String]) -> String {
 // --------------------------------------------------------------- analyse --
 
 pub fn analyse(grid: &Grid, file_name: &str) -> Result<Table, String> {
+    if let Some(table) = halves::read(grid, file_name) {
+        return Ok(table);
+    }
     read_one(grid, file_name).map_err(Stop::message)
+}
+
+/// The header of the sheet, read across all of it.
+pub(crate) fn header(grid: &Grid) -> Option<(Header, f64)> {
+    find_header(grid).map(|(at, confidence)| (whole_header(grid, at), confidence))
 }
 
 fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
@@ -729,9 +746,14 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     if grid.rows.is_empty() || width == 0 {
         return Err(Stop::Other("the file is empty".into()));
     }
-    let (header_at, header_confidence) = find_header(grid)
+    let found = header(grid)
         .ok_or_else(|| Stop::Other("no table found: no row looks like a header with rows of data under it".into()))?;
-    let header = whole_header(grid, header_at);
+    read_under(grid, file_name, found)
+}
+
+/// The table under a header that is already known.
+pub(crate) fn read_under(grid: &Grid, file_name: &str, (header, header_confidence): (Header, f64)) -> Result<Table, Stop> {
+    let width = grid.width();
     if let Some(row) = second_table(grid, &header) {
         let names: Vec<String> = grid.rows[row].iter().map(header_text).collect();
         let message = refusal(
@@ -796,7 +818,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
             warnings.push(format!("Columns {} are all headed '{text}'; a question has to say which is meant.", same.join(", ")));
         }
     }
-    if !is_names(grid, header.bottom) && header.bottom == header_at {
+    if !is_names(grid, header.bottom) && header.bottom == header.found {
         warnings.push(format!(
             "Row {} is taken as the header although it has numbers in it. If it is a row of data, this file has no header.",
             header.bottom + 1
@@ -1025,6 +1047,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
                     label: label.clone(),
                     group: group.clone(),
                     covers,
+                    part: None,
                     values: printed,
                 });
             }
@@ -1053,9 +1076,7 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         }
     }
 
-    let mut hasher = Sha256::new();
-    hasher.update(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join("|"));
-    let fingerprint = hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect::<String>();
+    let fingerprint = fingerprint(&columns);
 
     let rows: Vec<(usize, Vec<Option<String>>)> = data_at
         .iter()
@@ -1084,6 +1105,12 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         },
         rows,
     })
+}
+
+pub(crate) fn fingerprint(columns: &[Column]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join("|"));
+    hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 fn data_rows(body: &[(usize, &Vec<Cell>)], data_at: &[usize]) -> Vec<usize> {
