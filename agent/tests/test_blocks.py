@@ -111,3 +111,12 @@ def test_a_total_the_group_of_everybody_comes_to_is_no_contradiction(ask):
             "Renting,98,241\nOwning,133,417\n")
     answer = ask(text, "Homes for renting?", filter=_is("group", "Renting"), measures=_of("sum", "homes"))
     assert answer.rows == [[350]] and not any("do not add up" in note for note in answer.notes)
+
+
+def test_months_repeated_below_each_year_are_read_in_the_year_named(ask):
+    text = ("Period,Calls,Visits\n2021,910,344\nSpring,400,131\nAutumn,510,213\n2022,1045,402\nSpring,433,160\n"
+            "Autumn,612,242\n2023,1190,455\nSpring,507,188\nAutumn,683,267\n")
+    text = text.replace("Period", "Period of record").replace("2021,", "Year 2021,").replace("2022,", "Year 2022,") \
+        .replace("2023,", "Year 2023,")
+    spring = {"filter": _is("period_of_record", "Spring"), "measures": _of("sum", "calls")}
+    assert ask(text, "How many calls came in the spring of 2022?", **spring).rows == [[433]]

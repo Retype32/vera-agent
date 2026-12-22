@@ -86,7 +86,7 @@ def _blocks(sets: list[frozenset[int]], once: dict[int, str], printed: dict[int,
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[^\W\d_]+", text.lower()) if len(w) >= 3 and w not in PLAIN}
+    return {w for w in re.findall(r"[^\W\d_]+|\b\d{4}\b", text.lower()) if len(w) >= 3 and w not in PLAIN}
 
 
 def _meant(question: str, found: list[Block]) -> Block | None:
@@ -98,7 +98,7 @@ def _meant(question: str, found: list[Block]) -> Block | None:
     for i, block in enumerate(found):
         others = set().union(*(h for k, h in enumerate(heads) if k != i))
         own = heads[i] - others - block.names
-        if not block.everybody and any(a == w or (min(len(a), len(w)) >= 5 and a[:5] == w[:5])
+        if not block.everybody and any(a == w or (min(len(a), len(w)) >= 5 and a[:5] == w[:5] and not w.isdigit())
                                        for w in own for a in asked):
             hits.append(block)
     if len(hits) == 1:
