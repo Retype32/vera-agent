@@ -939,6 +939,18 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     // Section rows, and other names that stand once over their rows, become columns of their own.
     let mut parts = section_columns(&kinds, &body);
     let at: Vec<usize> = data_at.iter().map(|&i| body[i].0).collect();
+    if let Some((c, column)) = sections::beside_groups(grid, &at, &source_cols, &headers[0]) {
+        warnings.push(format!(
+            "Column {} is filled only on some rows; each value is taken to apply to the rows under it.",
+            letter(c)
+        ));
+        if c == source_cols[0] {
+            cells[0] = column;
+            fill_down[0] = true;
+        } else {
+            parts.push((format!("Column {}", letter(c)), column));
+        }
+    }
     if let Some(column) = part_column(&lines(&kinds, &body, &source_cols), &cells, &parts) {
         parts.push(("Part of".to_string(), column));
     }

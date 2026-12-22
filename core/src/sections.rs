@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::grid::Cell;
+use crate::grid::{Cell, Grid};
 
 /// A line under the header, as far as parts are concerned.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,6 +243,50 @@ pub fn opened(lines: &[Line], parts: &[Option<String>], at: &[usize]) -> Vec<Opt
     found
 }
 
+/// Names that stand beside the first row of each group, in a column without a heading or in a first
+/// column whose heading is the name of the first group: the column, and its value for each row of
+/// `data`. Only taken where they tell rows of one name apart.
+pub fn beside_groups(grid: &Grid, data: &[usize], cols: &[usize], heading: &str) -> Option<(usize, Vec<Cell>)> {
+    let at = cols.iter().position(|&c| {
+        data.iter().filter(|&&r| matches!(grid.rows[r][c], Cell::Text(_))).count() * 10 >= data.len() * 8
+    })?;
+    let named = cols[at];
+    let headed = at == 1;
+    if at > 1 || data.len() < 4 {
+        return None;
+    }
+    let col = (0..named).rev().find(|&c| data.iter().any(|&r| !grid.rows[r][c].is_empty()))?;
+    if headed && (col != cols[0] || !grid.rows[data[0]][col].is_empty()) {
+        return None;
+    }
+    let own: Vec<&Cell> = data.iter().map(|&r| &grid.rows[r][col]).filter(|c| !c.is_empty()).collect();
+    let different: HashSet<&str> = own.iter().filter_map(|c| c.as_text()).collect();
+    if own.len() < 2 || different.len() != own.len() || (!headed && grid.rows[data[0]][col].is_empty()) {
+        return None;
+    }
+    let mut values = Vec::with_capacity(data.len());
+    let mut last = if headed { Cell::Text(heading.to_string()) } else { Cell::Empty };
+    for (n, &r) in data.iter().enumerate() {
+        let cell = &grid.rows[r][col];
+        if !cell.is_empty() {
+            last = cell.clone();
+        } else if n > 0 && r > data[n - 1] + 1 {
+            last = Cell::Empty; // Below a gap the group has ended.
+        }
+        values.push(last.clone());
+    }
+    let name = |n: usize| grid.rows[data[n]][named].as_text().map(folded);
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for n in 0..data.len() {
+        *times.entry(name(n).unwrap_or_default()).or_default() += 1;
+    }
+    let mut seen = HashSet::new();
+    let apart = (0..data.len()).all(|n| {
+        seen.insert((values[n].as_text().map(str::to_string), name(n)))
+    });
+    (apart && times.values().any(|&n| n > 1)).then_some((col, values))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::grid::Grid;
@@ -349,4 +393,16 @@ mod tests {
         assert_eq!(t.rows.len(), 2);
     }
 
+    #[test]
+    fn a_name_beside_the_first_row_of_a_group_is_given_to_all_of_them() {
+        let t = read(",Dose,Pulse,Weight\nTrial one,Low,50,12\n,Mid,40,19\n,High,61,15\n,None,42,17\n,,,\nTrial two,Low,33,8\n,Mid,27,13\n,High,26,18\n,None,29,16\n,,,\n,Mean,38,14\n");
+        assert_eq!(values(&t, "column_a")[..5], ["Trial one", "Trial one", "Trial one", "Trial one", "Trial two"]);
+        assert_eq!(values(&t, "column_a")[8], "");
+    }
+
+    #[test]
+    fn a_heading_can_be_the_name_of_the_first_group() {
+        let t = read("Rank,Crew,Days\n,Known,12\n,Unknown,19\n,,\nHarbour,Eastquay,8\n,Unknown,13\n,,\nSize,Small,18\n,Unknown,16\n");
+        assert_eq!(values(&t, "rank"), ["Rank", "Rank", "Harbour", "Harbour", "Size", "Size"]);
+    }
 }
