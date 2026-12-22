@@ -357,3 +357,14 @@ cannot emit a plan about a column that is not there.
 CI builds a folder for Windows and Linux that carries its own Python, unpacks it elsewhere,
 starts it and asks it four questions. The macOS folder gets the same test at release or when the
 workflow is run by hand, because free Macs on GitHub are scarce; it has not run on one yet. A tag puts the folders on a draft release. They are not signed.
+* **Levels are found by arithmetic, and by the order of rows only when the words agree.** A
+  published table counts the same people whole, by sex and by age. Three modules keep a figure
+  on one level. `cuts.py` finds runs of rows that each come to the printed total, so a sum reads
+  one of them and a ranking stays in the one the question names. `levels.py` finds a block whose
+  every row is the sum of its namesakes in other blocks. `blocks.py` needs no sums: where the same
+  rows repeat in order below a row of their own, that row names the group, and the question's words
+  choose it. With no such word the group below the printed total is taken, as "everybody", and the
+  note beside the answer says so. With two, the person is asked. Taking "everybody" answers
+  questions that used to be asked back, so it can be wrong where the question names a group in
+  words the table does not use. A sum of chosen rows above the printed total is sent back
+  (`limits.py`); over all rows it is not, because then the printed total itself may be wrong.
