@@ -35,6 +35,7 @@ from vera.coverage import (
     with_names,
 )
 from vera.engine import PlanRun, run_plan
+from vera.join import join_steps
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -227,6 +228,10 @@ class Agent:
                 status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
                 return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
             run = run_plan(self.store, report, proposal.plan)
+            joined = None if run.ok else join_steps(proposal.plan)
+            if joined:
+                again = run_plan(self.store, report, joined)
+                run = again if again.ok else run
             if run.ok and run.plan:
                 named = with_names(question, run.plan, report, self.store)
                 if named is not run.plan:
@@ -271,7 +276,9 @@ class Agent:
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
         notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
         set_apart = wording.compare_two(question, result, measure_words(run.plan or {"steps": []}, report.profile),
-                                        report.profile)
+                                        report.profile,
+                                        frozenset(c["as"] for s in (run.plan or {"steps": []})["steps"]
+                                                  for c in s.get("compute") or []))
         if set_apart:
             notes.insert(0, set_apart[0])
         unsound = insights.failed_checks(report)

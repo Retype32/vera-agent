@@ -91,7 +91,8 @@ _LOWER = re.compile(r"\b(?:low|less|few|small)\w*", re.IGNORECASE)
 
 
 def compare_two(question: str, result: StepResult, words: dict[str, str],
-                profile: Profile | None = None) -> tuple[str, list[str]] | None:
+                profile: Profile | None = None, computed: frozenset[str] = frozenset(),
+                ) -> tuple[str, list[str]] | None:
     """The last step of "which is higher?", when the result holds just the two figures.
 
     Returns the sentence and the names, winner first. The names are the report's own, or the
@@ -108,6 +109,8 @@ def compare_two(question: str, result: StepResult, words: dict[str, str],
 
     figures = [i for i, c in enumerate(result.columns) if is_figure(c)]
     names = [i for i, c in enumerate(result.columns) if i not in figures and c["name"] != "_row"]
+    if len(figures) > 2:  # the plan also worked out the gap between the two
+        figures = [i for i in figures if result.columns[i]["name"] not in computed]
     if len(result.rows) == 1 and len(figures) == 2:
         pairs = [(words.get(result.columns[i]["name"]) or _label(result.columns[i]["name"], profile),
                   result.rows[0][i]) for i in figures]

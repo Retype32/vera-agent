@@ -320,6 +320,10 @@ cannot emit a plan about a column that is not there.
   a total where an average was asked for, a count of rows where the report prints the number: each
   has its own message to the model. "Which is higher?" is finished by code from the two figures,
   in the report's own names.
+* **Figures from separate steps are joined by code.** A step reads one table, so a model that
+  works out two figures in two steps cannot subtract them in a third. On real tables this was the
+  commonest decline left after the name lookup. `join.py` writes the same figures as one step,
+  each with its own filter, and the checker sees the result like any other plan.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 
