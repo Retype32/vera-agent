@@ -45,6 +45,7 @@ from vera.cuts import Cut, cuts, one_cut
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.levels import cross_totals, one_level
+from vera.limits import more_than_all
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -468,6 +469,7 @@ class Agent:
                       spread_condition(run.plan, report),
                       invented(f"{question} {earlier}", run.plan, report),
                       over_no_rows(run.plan, report, self.store),
+                      more_than_all(run.plan, report, self.store),
                       left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, [*run.result.rows, heads or []])):
             if found:
