@@ -26,13 +26,17 @@ from vera.counting import rows_or_things
 from vera.coverage import (
     added_instead_of_compared,
     counted_for_read,
+    invented,
     left_apart,
     look_alike_columns,
     look_alikes,
     nameless_winner,
     not_averaged,
+    not_offered,
+    over_no_rows,
     overlooked,
     ranked_amounts,
+    spread_condition,
     too_fine,
     with_names,
 )
@@ -246,7 +250,7 @@ class Agent:
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
-                doubts = self._doubts(question, report, run)
+                doubts = self._doubts(question, report, run, " ".join(t.question for t in history or []))
                 if not doubts:
                     break
                 attempts[-1].errors = doubts
@@ -417,8 +421,7 @@ class Agent:
             trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
                     "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
 
-    @staticmethod
-    def _doubts(question: str, report: Report, run: PlanRun) -> list[dict[str, str]]:
+    def _doubts(self, question: str, report: Report, run: PlanRun, earlier: str = "") -> list[dict[str, str]]:
         """Why a plan that ran may still answer another question than the one asked."""
         if not run.plan or run.result is None:
             return []
@@ -427,6 +430,10 @@ class Agent:
                       added_instead_of_compared(question, run.plan, report),
                       not_averaged(question, run.plan, report),
                       too_fine(question, run.plan, report),
+                      not_offered(question, run.plan, report),
+                      spread_condition(run.plan, report),
+                      over_no_rows(run.plan, report, self.store),
+                      invented(f"{question} {earlier}", run.plan, report),
                       left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, run.result.rows)):
             if found:
@@ -446,6 +453,9 @@ class Agent:
             named = overlooked_names["message"].removeprefix("The question names ").partition(", and the plan")[0]
             return Answer("cannot_answer", f"I could not find a place in this report for {named}, so I have not "
                           "answered. Please check the name, or ask with the report's own words.", question,
+                          self.planner.name, attempts=attempts)
+        if any(e["code"] == "no_rows" for e in errors):
+            return Answer("cannot_answer", "No row of the report fits that, so there is no figure to give.", question,
                           self.planner.name, attempts=attempts)
         detail = errors[0]["message"] if errors else "no plan was proposed"
         return Answer("cannot_answer", f"I could not form a valid query for that ({detail})", question,

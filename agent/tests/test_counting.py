@@ -31,8 +31,8 @@ def _count(*filters):
 GADGET = {"col": "product", "op": "eq", "value": "Gadget"}
 
 
-@pytest.mark.parametrize("question", ["How many Gadgets did we ship?", "Number of gadgets sold", "How many units?",
-                                      "How many items did we sell in all?"])
+@pytest.mark.parametrize("question", ["How many Gadgets did we ship?", "Number of gadgets sold",
+                                      "How many units of Gadget?", "How many Gadget items did we sell in all?"])
 def test_a_count_of_rows_is_not_given_for_a_count_of_things(loaded, question):
     store, report = loaded
     answer = Agent(store, ScriptedPlanner([_count(GADGET)])).ask(report, question)

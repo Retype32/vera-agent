@@ -156,6 +156,15 @@ fn filled(row: &[Cell]) -> Vec<usize> {
     row.iter().enumerate().filter(|(_, c)| !c.is_empty()).map(|(i, _)| i).collect()
 }
 
+/// A whole number that reads as a year.
+fn is_year(cell: &Cell) -> bool {
+    match cell {
+        Cell::Num(n) => n.fract() == 0.0 && (1900.0..=2100.0).contains(n),
+        Cell::Text(t) => t.len() == 4 && t.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y)),
+        _ => false,
+    }
+}
+
 /// Text that is an amount with something added to it: "0.876***", "163 33", "61.2 (n=90)".
 /// Not a year with a tail ("2005/06"), which names a column.
 fn marked_amount(cell: &Cell) -> bool {
@@ -867,7 +876,9 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     let mut fill_down = vec![false; ncols];
     for m in grid.merges.iter().filter(|m| m.bottom > m.top) {
         let label = &grid.rows[m.top][m.left];
-        if !matches!(kind_of(label), Some(Kind::Text | Kind::Date)) || is_placeholder(label) || m.top <= header.bottom {
+        let year = is_year(label) && source_cols.first() == Some(&m.left);
+        let names = year || matches!(kind_of(label), Some(Kind::Text | Kind::Date));
+        if !names || is_placeholder(label) || m.top <= header.bottom {
             continue;
         }
         let Some(k) = source_cols.iter().position(|&c| c == m.left) else { continue };
@@ -894,7 +905,10 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         if non_empty == 0 || nulls * 100 < column.len() * 15 || column[0].is_empty() {
             continue;
         }
-        if !column.iter().all(|c| c.is_empty() || matches!(c, Cell::Text(_))) {
+        // Years head the rows under them as names do: 2025, then its quarters. Only in the
+        // first column, where they are not amounts.
+        let years = k == 0 && column.iter().all(|c| c.is_empty() || is_year(c));
+        if !years && !column.iter().all(|c| c.is_empty() || matches!(c, Cell::Text(_))) {
             continue;
         }
         let values: HashSet<String> = column.iter().filter_map(|c| c.as_text().map(str::to_lowercase)).collect();

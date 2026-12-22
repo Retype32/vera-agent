@@ -17,6 +17,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
+from vera.engine import run_plan
 from vera.profile import ID_WORDS, ColumnProfile
 from vera.report import Report
 from vera.store import Store, quote
@@ -231,6 +232,94 @@ def left_apart(question: str, plan: dict[str, Any], report: Report,
                                 f"Finish it with \"compute\" and op \"{op}\".")
 
 
+_SAME = ({"women", "woman", "female", "females", "girl", "girls"}, {"men", "man", "male", "males", "boy", "boys"})
+
+
+def _conditions(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every condition of a plan, those of single figures included."""
+    return [f for s in plan["steps"] for f in [*(s.get("filter") or []),
+                                               *(f for m in s.get("measures") or [] for f in m.get("filter") or [])]]
+
+
+def invented(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """A condition on a name that the question does not give.
+
+    A small model that cannot find what was asked for sometimes takes a neighbour that is there.
+    Only names spelled out in letters are judged, and a short code or another script is let through.
+    """
+    if not question.isascii() and re.search(r"[^\W\d_a-zA-Z]", question):
+        return None
+    asked = _words(question)
+    for group in _SAME:
+        asked |= group if asked & group else set()
+    for condition in _conditions(plan):
+        column = report.profile.column(condition["col"])
+        if condition["op"] not in ("eq", "in") or column is None or column.type != "text":
+            continue
+        for value in condition["value"] if isinstance(condition["value"], list) else [condition["value"]]:
+            words = {w for w in _words(value) - PLAIN if len(w) > 3 and w.isalpha()}
+            initials = "".join(w[0] for w in _WORD.findall(str(value).lower()))
+            if not words or any(a[:4] == w[:4] or (len(a) == 3 and w.startswith(a)) for w in words for a in asked) \
+                    or (len(initials) > 1 and initials in asked):
+                continue
+            return _issue("invented", f"The plan looks only at rows where {condition['col']} is \"{value}\", and the "
+                                      "question does not say so. Use the names the question gives, or reply "
+                                      "cannot_answer if the report does not hold them.")
+    return None
+
+
+def spread_condition(plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """One limit set on many columns at once, and the rows that pass them all counted."""
+    step = _final(plan)
+    if step.get("from") or [m["fn"] for m in step.get("measures") or []] != ["count"]:
+        return None
+    limits: dict[tuple[str, str], set[str]] = {}
+    for f in step.get("filter") or []:
+        if f["op"] in ("gt", "ge", "lt", "le", "gte", "lte"):
+            limits.setdefault((f["op"], str(f["value"])), set()).add(f["col"])
+    if not any(len(cols) >= 3 for cols in limits.values()):
+        return None
+    return _issue("spread", "The plan counts rows that pass the same limit in every one of several columns. Counting "
+                            "across columns is not something a plan can do; reply cannot_answer if that was asked.")
+
+
+_NOT_OFFERED = re.compile(r"\b(?:standard deviation|std\.? ?dev\w*|variance|correlation|percentile|quartile)\b",
+                          re.IGNORECASE)
+
+
+def not_offered(question: str, plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """A statistic Vera does not work out, answered with another one."""
+    asked = _NOT_OFFERED.search(question)
+    if not asked or any(s.get("compute") for s in plan["steps"]):
+        return None  # "The variance between counted and declared" is a difference, worked out as one.
+    # The report may print it: a column "Std dev", or a row of that name that the plan reads.
+    wanted = {"std", "stdv", "stdev", "sd", "deviation", "variance", "var", "correlation", "percentile", "quartile"}
+    used = [f["value"] for f in _conditions(plan)]
+    for name in (leaf for leaf in _leaves(plan["steps"]) if isinstance(leaf, str)):
+        column = report.profile.column(name)
+        if column is not None:
+            used += [column.header, column.name.replace("_", " ")]
+    if any(_words(u) & wanted for u in used):
+        return None
+    return _issue("not_offered", f"The question asks for the {asked.group(0).lower()}, which a plan cannot work out, "
+                                 "and the plan gives another figure. Reply cannot_answer unless the report prints it.")
+
+
+def over_no_rows(plan: dict[str, Any], report: Report, store: Store) -> dict[str, str] | None:
+    """A sum of nothing. It comes out as 0, which reads like a finding."""
+    for step in plan["steps"]:
+        sums = [m for m in step.get("measures") or [] if m["fn"] == "sum"]
+        if step.get("from") or step.get("group_by") or not sums:
+            continue
+        counts = [{"fn": "count", "as": f"n{i}", "filter": m.get("filter") or []} for i, m in enumerate(sums)]
+        probe = {"id": "rows", "filter": step.get("filter") or [], "measures": counts}
+        run = run_plan(store, report, {"steps": [probe]})
+        if run.ok and run.result and any(n == 0 for n in run.result.rows[0]):
+            return _issue("no_rows", "No row of the report fits the conditions of the plan, so there is nothing to add "
+                                     "up. Check the names and values against the report, or reply cannot_answer.")
+    return None
+
+
 def ranked_amounts(plan: dict[str, Any], report: Report) -> dict[str, str] | None:
     """A ranking whose "names" are themselves amounts."""
     for step in plan["steps"]:
@@ -331,10 +420,17 @@ def look_alike_columns(question: str, plan: dict[str, Any], report: Report) -> s
     """
     asked = _words(question)
     headings = {c.name: _WORD.findall((c.header or "").lower()) for c in report.profile.columns if c.role == "measure"}
-    for measure in _final(plan).get("measures") or []:
+    step = _final(plan)
+    used = {leaf for leaf in _leaves(plan["steps"]) if isinstance(leaf, str)}
+    for measure in [*(step.get("measures") or []), *(step.get("filter") or [])]:
         mine = headings.get(measure.get("col") or "")
         if not mine:
             continue
+        twins = [name for name, words in headings.items() if words == mine]
+        if len(twins) > 1 and not used & set(twins) - {measure["col"]} and not _numbered(measure["col"], question) \
+                and not _one_side(step, report):
+            return (f"{len(twins)} columns are headed \"{report.profile.column(twins[0]).header}\", and nothing says "
+                    "which one the question is about. Ask by the name of the column: " + ", ".join(twins[:5]) + ".")
         for cut in range(1, len(mine) - 1):
             before, shared = mine[:cut], mine[cut:]
             if not set(shared) - PLAIN <= asked or not set(shared) - PLAIN:
@@ -343,11 +439,29 @@ def look_alike_columns(question: str, plan: dict[str, Any], report: Report) -> s
                 break
             others = [name for name, words in headings.items() if words != mine and words[-len(shared):] == shared
                       and len(words) == len(mine) and not set(words[:cut]) & asked]
-            if others:
+            if others and not used & set(others):
                 listed = [report.profile.column(n).header for n in (measure["col"], *others)][:5]
                 return ("Several columns fit the question: " + ", ".join(f'"{h}"' for h in listed)
                         + ". Which one do you mean?")
     return None
+
+
+def _numbered(name: str, question: str) -> bool:
+    """Does the question use the column's own numbered name, "sales_2"?"""
+    return bool(re.search(r"_\d+$", name)) and name in question.lower()
+
+
+def _one_side(step: dict[str, Any], report: Report) -> bool:
+    """Of two tables printed side by side, does a name in the conditions stand in one only?"""
+    for condition in step.get("filter") or []:
+        here = report.profile.column(condition["col"])
+        if here is None or here.type != "text" or condition["op"] != "eq":
+            continue
+        beside = [c for c in report.profile.columns
+                  if c.name != here.name and c.type == "text" and c.header == here.header]
+        if beside and all(c.values is not None and condition["value"] not in c.values for c in beside):
+            return True
+    return False
 
 
 def _final(plan: dict[str, Any]) -> dict[str, Any]:

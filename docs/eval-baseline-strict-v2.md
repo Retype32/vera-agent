@@ -22,6 +22,7 @@ Headings two and three rows deep, years as headings, Greek headings, and two tab
 | two_row | 24 | 24 | 72 | 0 | 0 |
 | three_row | 24 | 24 | 72 | 0 | 0 |
 | years | 24 | 24 | 72 | 0 | 0 |
+| year_blocks | 24 | 24 | 48 | 0 | 0 |
 | greek | 24 | 24 | 48 | 0 | 0 |
 | stacked | 24 | 24 | 556 | 0 | 44 |
 | beside | 24 | 24 | 556 | 0 | 44 |

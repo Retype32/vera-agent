@@ -259,3 +259,46 @@ def test_per_month_is_not_answered_per_day(session, shop):
     answer = ask(session, shop, "Total sales per month", daily, monthly)
     assert '"part": "month"' in answer.attempts[0].errors[0]["message"]
     assert answer.status == "answered"
+
+
+def test_a_sum_over_no_rows_is_not_zero(session, shop):
+    nowhere = [{"col": "store", "op": "eq", "value": "North"}, {"col": "sales", "op": "gt", "value": 999999}]
+    answer = ask(session, shop, "Total sales of North over 999999?", *[plan(filter=nowhere)] * 4)
+    assert answer.status == "cannot_answer"
+    assert "No row of the report fits" in answer.text
+    compared = {"steps": [{"id": "a", "measures": [{**TOTAL[0], "as": "n", "filter": NORTH},
+                                                   {**TOTAL[0], "as": "m", "filter": nowhere}]}]}
+    assert ask(session, shop, "Sales of North, all and over 999999?", *[compared] * 4).status == "cannot_answer"
+
+
+def test_a_condition_the_question_never_gave_is_sent_back(session, shop):
+    answer = ask(session, shop, "What are the total sales?", plan(filter=NORTH), plan())
+    assert '"North"' in answer.attempts[0].errors[0]["message"]
+    assert answer.status == "answered"
+
+
+def test_one_limit_on_many_columns_does_not_count_rows(session, tmp_path):
+    path = tmp_path / "sets.csv"
+    path.write_text("Probe,Set one,Set two,Set three\nMean,4,1,6\nLow,1,0,2\nHigh,8,3,9\n", encoding="utf-8")
+    over = [{"col": c, "op": "gt", "value": 3} for c in ("set_one", "set_two", "set_three")]
+    bad = {"steps": [{"id": "a", "filter": [{"col": "probe", "op": "eq", "value": "Mean"}, *over],
+                      "measures": [{"fn": "count", "as": "n"}]}]}
+    answer = ask(session, session.load(path), "How many sets have a mean over 3?", *[bad] * 4)
+    assert answer.status == "cannot_answer"
+    assert "across columns" in answer.text
+
+
+def test_columns_that_share_a_heading_are_asked_about(session, tmp_path):
+    path = tmp_path / "twice.csv"
+    path.write_text("Team,Points,Points\nElm,4,9\nOak,6,2\nAsh,5,5\nFir,8,1\n", encoding="utf-8")
+    answer = ask(session, session.load(path), "How many points does Elm have?",
+                 {"steps": [{"id": "a", "filter": [{"col": "team", "op": "eq", "value": "Elm"}],
+                             "measures": [{"fn": "sum", "col": "points", "as": "n"}]}]})
+    assert answer.status == "clarify"
+
+
+def test_a_standard_deviation_is_not_answered_with_an_average(session, shop):
+    mean = {"steps": [{"id": "a", "measures": [{"fn": "avg", "col": "sales", "as": "n"}]}]}
+    answer = ask(session, shop, "What is the standard deviation of sales?", *[mean] * 4)
+    assert answer.status == "cannot_answer"
+    assert "standard deviation" in answer.text

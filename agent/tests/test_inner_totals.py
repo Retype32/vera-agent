@@ -73,7 +73,7 @@ def test_a_named_total_stands_for_its_groups(ask):
     assert answer.rows == [[900]]
     assert any("Total (row 3)" in note for note in answer.notes)
     only = [*working, {"col": "section", "op": "eq", "value": "Total"}]
-    assert ask(PEOPLE, "x", filter=only, measures=_of("sum", "persons")).rows == [[900]]
+    assert ask(PEOPLE, "How many persons work in total?", filter=only, measures=_of("sum", "persons")).rows == [[900]]
 
 
 def test_an_average_over_a_named_total_and_its_groups_is_asked_about(ask):

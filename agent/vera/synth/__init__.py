@@ -33,7 +33,7 @@ VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "greek", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -500,6 +500,27 @@ def _by_year(t: Truth) -> Truth:
     return Truth(t.family, t.title, "line", columns, rows, t.group, questions)
 
 
+def _by_quarter(t: Truth) -> Truth:
+    """`t` summed by quarter over four years. The year is printed on its first quarter only."""
+    amounts = [c for c in t.columns if c.totalled][:2]
+    columns = [Col("Year", "int"), Col("Quarter", "text"), *(Col(c.header, "decimal", True) for c in amounts)]
+    rows = [{"Year": year, "Quarter": f"Q{q}"} | {c.header: Decimal(0) for c in amounts}
+            for year in range(2023, 2027) for q in range(1, 5)]
+    for i, r in enumerate(t.rows):
+        for c in amounts:
+            rows[i % len(rows)][c.header] += Decimal(str(r[c.header]))
+    name = amounts[0].header
+    said = name.lower().rstrip(".")
+    by_year: dict[str, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        by_year[str(r["Year"])] += r[name]
+    questions = [
+        Question(f"What is the total {said} for 2024?", "direct", "scalar", by_year["2024"]),
+        Question(f"Total {said} by year", "direct", "table", dict(by_year)),
+    ]
+    return Truth(t.family, t.title, "quarter", columns, rows, "Year", questions)
+
+
 def _in_greek(t: Truth) -> Truth:
     """`t` cut to two labels and two amounts, headed in Greek."""
     texts = [c for c in t.columns if c.type == "text"][:2]
@@ -534,6 +555,11 @@ def _hard_grid(t: Truth, variant: str, plain_headers: list[str]) -> tuple[list[l
         grid = [[t.title], [], [*kept, "2025", None, None, None, "2026", None, None, None],
                 blank + ["First Half", None, "Second Half", None] * 2, blank + plain_headers * 4]
         return grid + [[r[c.header] for c in t.columns] for r in t.rows], 5
+    if variant == "year_blocks":
+        grid = [[c.header for c in t.columns]]
+        for i, r in enumerate(t.rows):
+            grid.append([r["Year"] if i % 4 == 0 else None, *(r[c.header] for c in t.columns[1:])])
+        return grid, 1
     if variant in ("years", "greek"):
         grid = [[int(c.header) if c.header.isdigit() else c.header for c in t.columns]]
         grid += [[r[c.header] for c in t.columns] for r in t.rows]
@@ -564,7 +590,8 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     """Write `t` in one layout. The file type follows the layout."""
     if variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
-        reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year, "greek": _in_greek}
+        reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
+                   "year_blocks": _by_quarter, "greek": _in_greek}
         t = reshape[variant](t) if variant in reshape else t
         grid, header_row = _hard_grid(t, variant, amounts)
         rows = t.rows
