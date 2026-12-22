@@ -9,10 +9,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from vera import synth
-from vera.evals.retrieval import run_retrieval_eval
+from vera.evals.retrieval import _gold_queries, _metrics, run_retrieval_eval
 from vera.llm.ollama import ModelError, OllamaEmbedder
 from vera.memory import Hit, Memory
-from vera.retrieve import HashEmbedder, choose_embedder, cosine, rrf_fuse
+from vera.retrieve import HashEmbedder, choose_embedder, cosine, report_rrf, rrf_fuse
 
 
 @pytest.mark.parametrize("host", ["http://example.com:11434", "https://127.0.0.1:11434", "192.168.1.10:11434"])
@@ -103,8 +103,39 @@ def test_memory_modes_and_lazy_backfill(tmp_path):
     hybrid_mem.close()
 
 
-def test_retrieval_eval_runs_end_to_end():
-    md = run_retrieval_eval(seed=7)
+def test_retrieval_eval_runs_end_to_end(tmp_path):
+    log = tmp_path / 'retrieval.jsonl'
+    md = run_retrieval_eval(seed=7, log=log)
     assert "## Overall retrieval metrics" in md
     assert "Hybrid (Lexical + Dense RRF)" in md
-    assert "Recall@1 by query type" in md
+    assert "Hit@1 by query type" in md
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 62 * 4
+    assert len({r["fingerprint"] for r in records}) == 1
+    assert all(r["gold"] and r["version"] == "retrieval-v2" for r in records)
+
+
+def test_generator_labels_and_multigold_metrics(tmp_path):
+    a = synth.make("sales", 1)
+    b = synth.make("sales", 2)
+    c = synth.make("stock", 1)
+    _, sa = synth.write_workbook([a], tmp_path, "one")
+    _, sb = synth.write_workbook([b], tmp_path, "two")
+    _, sc = synth.write_workbook([c], tmp_path, "three")
+    sheets = {key: next(iter(value.values())) for key, value in (("a", sa), ("b", sb), ("c", sc))}
+    gold = _gold_queries(sheets)
+    assert ("exact", "total revenue and discount by store", {"a", "b"}) in gold
+    v = str(sheets["a"].rows[0][a.columns[0].header])
+    expected = {key for key, w in sheets.items() if any(
+        str(row[col.header]).casefold() == v.casefold()
+        for row in w.rows for col in w.truth.columns if col.type == "text"
+    )}
+    assert ("value", f"show records mentioning {v}", expected) in gold
+    assert _metrics(["a", "c"], {"a", "b"}) == (1, 1, 0.5, 1.0)
+
+
+def test_report_rrf_does_not_reward_duplicate_descriptors():
+    a = Hit("a", "a.csv", None, "column", "one", "one", 4.0, ["one"])
+    b = Hit("b", "b.csv", None, "column", "two", "two", 3.0, ["two"])
+    assert report_rrf([a, b], [b]) == report_rrf([a, a, a, b], [b])
+    assert report_rrf([a, b], [b])[0][0] == "b"

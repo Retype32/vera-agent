@@ -131,7 +131,7 @@ def test_terms_drop_grammar_and_repeats():
 
 def test_the_memory_over_http(tmp_path):
     memory = Memory(tmp_path / "http.duckdb")
-    client = TestClient(create_app(Session(BaselinePlanner()), memory))
+    client = TestClient(create_app(Session(BaselinePlanner()), memory), base_url="http://localhost")
     path = write_csv(tmp_path, SHOP, "shop.csv")
     with path.open("rb") as handle:
         done = client.post("/api/memory", files={"file": ("shop.csv", handle, "text/csv")}).json()
@@ -157,7 +157,7 @@ def test_the_memory_over_http(tmp_path):
 def test_memory_http_concurrent_requests(tmp_path):
     memory = Memory(tmp_path / "c.duckdb")
     try:
-        client = TestClient(create_app(Session(BaselinePlanner()), memory))
+        client = TestClient(create_app(Session(BaselinePlanner()), memory), base_url="http://localhost")
         path = write_csv(tmp_path, SHOP, "shop.csv")
         with path.open("rb") as handle:
             done = client.post("/api/memory", files={"file": ("shop.csv", handle, "text/csv")}).json()

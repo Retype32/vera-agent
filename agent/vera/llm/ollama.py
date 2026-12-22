@@ -7,6 +7,7 @@ mistyped setting cannot send a report's column names or a person's question anyw
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import os
@@ -27,6 +28,10 @@ DEFAULT_NUM_PREDICT = 1024
 DEFAULT_KEEP_ALIVE = "10m"
 #: Default local embedding model when using Ollama embeddings.
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
+
+
+#: How a call can fail: refused, timed out, cut off before or during the reply, or not JSON.
+_NO_ANSWER = (OSError, http.client.HTTPException, ValueError)
 
 
 class ModelError(RuntimeError):
@@ -69,19 +74,53 @@ def _extract_stats(reply: dict[str, Any]) -> CallStats:
 
 
 def _loopback(host: str) -> str:
-    parsed = urlparse(host if "://" in host else f"http://{host}")
-    name = parsed.hostname or ""
     try:
+        parsed = urlparse(host if "://" in host else f"http://{host}")
+        name = parsed.hostname or ""
+        port = parsed.port
         local = name == "localhost" or ipaddress.ip_address(name).is_loopback
-    except ValueError:
-        local = False
-    if parsed.scheme != "http" or not local:
-        raise ModelError(f"the language model must be on this machine; {host!r} is not a local address")
-    return f"http://{name if name != 'localhost' else '127.0.0.1'}:{parsed.port or 11434}"
+        if (parsed.scheme != "http" or not local or parsed.username is not None
+                or parsed.password is not None or parsed.path not in ("", "/")
+                or parsed.query or parsed.fragment or parsed.params or "%" in name
+                or port == 0):
+            raise ValueError("not a plain loopback origin")
+    except ValueError as exc:
+        raise ModelError("the language model must be on this machine; use a plain HTTP loopback origin") from exc
+    name = "127.0.0.1" if name == "localhost" else name
+    authority = f"[{name}]" if ":" in name else name
+    return f"http://{authority}:{port or 11434}"
 
 
-#: Connections go straight to this machine: a proxy set in the environment is never used.
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Even a trusted local server must not redirect a report/question elsewhere.
+        return None
+
+
+#: No proxy and no redirects: every HTTP connection stays at the validated origin.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _canonical_model(model: str) -> str:
+    # Ollama's untagged name means :latest, not any installed variant.
+    return model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+
+
+def _model_info(host: str, model: str) -> dict[str, Any] | None:
+    try:
+        with _DIRECT.open(host + "/api/tags", timeout=3) as response:
+            payload = json.loads(response.read())
+        models = payload.get("models", []) if isinstance(payload, dict) else []
+        if not isinstance(models, list):
+            return None
+        for item in models:
+            if isinstance(item, dict):
+                name = item.get("name") or item.get("model")
+                if isinstance(name, str) and _canonical_model(name) == _canonical_model(model):
+                    return item
+    except _NO_ANSWER:
+        pass
+    return None
 
 
 class Ollama:
@@ -108,16 +147,15 @@ class Ollama:
         try:
             with _DIRECT.open(request, timeout=self.timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no answer from the local model at {self.host}: {exc}") from exc
 
     def available(self) -> bool:
-        try:
-            with _DIRECT.open(self.host + "/api/tags", timeout=3) as response:
-                names = [m.get("name", "") for m in json.loads(response.read()).get("models", [])]
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
-            return False
-        return any(n == self.model or n.split(":")[0] == self.model.split(":")[0] for n in names)
+        return self.model_info() is not None
+
+    def model_info(self) -> dict[str, Any] | None:
+        """Metadata for the exact installed tag, including its digest when supplied."""
+        return _model_info(self.host, self.model)
 
     def chat(self, messages: list[dict[str, str]], schema: dict[str, Any] | None = None,
              *, temperature: float | None = None) -> str:
@@ -173,12 +211,11 @@ class OllamaEmbedder:
             return json.loads(response.read().decode("utf-8"))
 
     def available(self) -> bool:
-        try:
-            with _DIRECT.open(self.host + "/api/tags", timeout=3) as response:
-                names = [m.get("name", "") for m in json.loads(response.read()).get("models", [])]
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
-            return False
-        return any(n == self.model or n.split(":")[0] == self.model.split(":")[0] for n in names)
+        return self.model_info() is not None
+
+    def model_info(self) -> dict[str, Any] | None:
+        """Metadata for the exact installed tag, including its digest when supplied."""
+        return _model_info(self.host, self.model)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -191,7 +228,7 @@ class OllamaEmbedder:
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
 
         # Fallback for older Ollama servers that expose `/api/embeddings` one prompt at a time.
@@ -203,7 +240,7 @@ class OllamaEmbedder:
                 if not isinstance(vec, list):
                     raise ModelError("Ollama returned no embedding vector.")
                 out.append([float(x) for x in vec])
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise ModelError(f"no embeddings from the local model at {self.host}: {exc}") from exc
         return out
 

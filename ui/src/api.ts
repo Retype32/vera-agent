@@ -2,6 +2,7 @@ import type {
   Answer,
   CaseFile,
   Cell,
+  Comparison,
   Finding,
   MemoryBrief,
   MemoryColumn,
@@ -22,7 +23,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, init);
   } catch {
-    throw new ApiError("The Vera service is not answering. Is `vera serve` still running?");
+    throw new ApiError("Vera is not answering. The program behind this page may have stopped: start it again, then reload the page.");
   }
   if (!response.ok) {
     let detail = `The service answered ${response.status}.`;
@@ -43,10 +44,15 @@ function json(body: unknown): RequestInit {
 
 export const api = {
   health: () => call<{ ok: boolean; planner: string; reports: number }>("/api/health"),
+  demo: () => call<{ report: Report; questions: string[] }>("/api/demo", { method: "POST" }),
+  demoVersions: () =>
+    call<{ before: Report; after: Report; measure: string; by: string }>("/api/demo/versions", { method: "POST" }),
+  reports: () => call<{ id: string; file_name: string }[]>("/api/reports"),
+  report: (id: string) => call<Report>(`/api/reports/${id}`),
   upload: (file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return call<Report>("/api/reports", { method: "POST", body: form });
+    return call<Report & { others?: Report[] }>("/api/reports", { method: "POST", body: form });
   },
   ask: (id: string, question: string) => call<Answer>(`/api/reports/${id}/ask`, json({ question })),
   investigate: (id: string, question: string, maxSteps = 4) =>
@@ -59,6 +65,11 @@ export const api = {
     call<SolveResult>(
       `/api/reports/${id}/solve`,
       json({ column, target, tolerance: tolerance || null, max_items: maxItems }),
+    ),
+  compare: (before: string, after: string, key: string[], measure: string, by: string) =>
+    call<Comparison>(
+      "/api/compare",
+      json({ before, after, key: key.length ? key : null, measure: measure || null, by: by || null }),
     ),
   memoryInfo: () => call<MemoryInfo>("/api/memory/info"),
   memoryList: () => call<RememberedReport[]>("/api/memory"),

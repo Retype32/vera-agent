@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import { plural } from "../format";
+import { plural, roleWord, show, typeWord } from "../format";
 import type {
   Answer,
   MemoryBrief,
@@ -15,6 +15,8 @@ import { RichText } from "./RichText";
 
 type SearchMode = "hybrid" | "lexical" | "dense";
 
+const OUTCOMES: Record<string, string> = { new: "kept", known: "already kept", skipped: "not kept" };
+
 export function Memory() {
   const [info, setInfo] = useState<MemoryInfo | null>(null);
   const [reports, setReports] = useState<RememberedReport[]>([]);
@@ -25,6 +27,7 @@ export function Memory() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [brief, setBrief] = useState<MemoryBrief | null>(null);
   const [columns, setColumns] = useState<MemoryColumn[]>([]);
+  const [forgetting, setForgetting] = useState<string | null>(null);
   const [loadingInspector, setLoadingInspector] = useState(false);
 
   const [query, setQuery] = useState("");
@@ -91,6 +94,7 @@ export function Memory() {
 
   async function handleForget(id: string) {
     setError(null);
+    setForgetting(null);
     try {
       await api.memoryForget(id);
       if (selectedId === id) {
@@ -145,21 +149,15 @@ export function Memory() {
       <section className="card memory-head">
         <div className="memory-head-row">
           <div>
-            <h2>Report Library &amp; Hybrid RAG</h2>
+            <h2>Library</h2>
             <p className="muted">
-              Remember multi-sheet workbooks in DuckDB, search schemas and values via lexical + vector RRF, and
-              auto-route questions with verified plans.
+              Keep reports on this computer between runs, search what is in them, and ask a question without saying which
+              report it is about. Reports in the workspace are gone when Vera stops; these stay until you forget them.
             </p>
           </div>
           <div className="memory-actions">
-            {info && (
-              <span className="pill" title="Active vector embedder for dense and hybrid search">
-                Embedder: {info.embedder}
-              </span>
-            )}
-            <span className="pill">{plural(reports.length, "remembered sheet")}</span>
             <button className="primary" disabled={uploading} onClick={() => picker.current?.click()}>
-              {uploading ? "Indexing…" : "+ Remember workbook / CSV"}
+              {uploading ? "Reading…" : "+ Add to the library"}
             </button>
             <input
               ref={picker}
@@ -178,7 +176,7 @@ export function Memory() {
           <ul className="outcome-list">
             {outcomes.map((o, idx) => (
               <li key={idx} className={`outcome ${o.status}`}>
-                <span className="tag">{o.status}</span>
+                <span className="tag">{OUTCOMES[o.status] ?? o.status}</span>
                 <strong>{o.sheet ? `${o.file_name} · ${o.sheet}` : o.file_name}</strong>
                 <span className="muted">
                   {o.status === "skipped"
@@ -202,9 +200,9 @@ export function Memory() {
 
       <div className="memory-grid">
         <section className="card">
-          <h3>Remembered sheets</h3>
+          <h3>{reports.length ? plural(reports.length, "sheet") : "Sheets"} kept</h3>
           {reports.length === 0 ? (
-            <p className="muted">No sheets remembered yet. Upload an Excel workbook or CSV above to build your library.</p>
+            <p className="muted">Nothing kept yet. Add an Excel workbook or a CSV: every sheet with a table is kept.</p>
           ) : (
             <ul className="mem-list">
               {reports.map((r) => (
@@ -213,17 +211,23 @@ export function Memory() {
                     <strong>{r.title || r.file_name}</strong>
                     <small>
                       {r.file_name}
-                      {r.sheet ? ` · sheet: ${r.sheet}` : ""} · {plural(r.rows, "row")}
+                      {r.sheet ? ` · sheet ${r.sheet}` : ""} · {plural(r.rows, "row")}
                     </small>
                   </div>
                   <div className="mem-item-actions">
                     <span className="pill">{r.category}</span>
                     <button onClick={() => void toggleInspect(r.id)}>
-                      {selectedId === r.id ? "Hide" : "Inspect"}
+                      {selectedId === r.id ? "Hide" : "Look inside"}
                     </button>
-                    <button onClick={() => void handleForget(r.id)} title="Remove from memory">
-                      Forget
-                    </button>
+                    {forgetting === r.id ? (
+                      <button className="danger" onClick={() => void handleForget(r.id)} onBlur={() => setForgetting(null)}>
+                        Forget for good?
+                      </button>
+                    ) : (
+                      <button onClick={() => setForgetting(r.id)} title="Remove this sheet from the library">
+                        Forget
+                      </button>
+                    )}
                   </div>
                 </li>
               ))}
@@ -233,17 +237,18 @@ export function Memory() {
 
         <section className="card">
           <div className="search-head">
-            <h3>Hybrid Search</h3>
-            <div className="mode-toggle" role="group" aria-label="Retrieval mode">
+            <h3>Search</h3>
+            <div className="mode-toggle" role="group" aria-label="How to search">
               {(
                 [
-                  ["hybrid", "Hybrid (RRF)"],
-                  ["lexical", "Lexical"],
-                  ["dense", "Dense"],
+                  ["hybrid", "Both", "Hybrid search: the two rankings joined by reciprocal rank fusion (RRF)"],
+                  ["lexical", "By words", "Lexical search: TF-IDF, with close spellings"],
+                  ["dense", "By similarity", `Dense search: nearest vectors${info ? ` from ${info.embedder}` : ""}`],
                 ] as const
-              ).map(([m, label]) => (
+              ).map(([m, label, how]) => (
                 <button
                   key={m}
+                  title={how}
                   className={mode === m ? "on" : ""}
                   onClick={() => {
                     setMode(m);
@@ -265,8 +270,8 @@ export function Memory() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search titles, columns, values, or brief facts…"
-              aria-label="Search remembered reports"
+              placeholder="A column, a value or a title…"
+              aria-label="Search the library"
             />
             <button className="primary" disabled={searching || !query.trim()}>
               {searching ? "Searching…" : "Search"}
@@ -275,7 +280,7 @@ export function Memory() {
           {searchedQuery !== null && (
             <div className="hits">
               {hits.length === 0 ? (
-                <p className="muted">No remembered report matched “{searchedQuery}”.</p>
+                <p className="muted">Nothing in the library matches “{searchedQuery}”.</p>
               ) : (
                 hits.map((h, i) => (
                   <div key={`${h.report_id}-${h.kind}-${h.ref}-${i}`} className="hit">
@@ -285,10 +290,15 @@ export function Memory() {
                         {h.kind}
                         {h.ref ? `: ${h.ref}` : ""}
                       </span>
-                      <span className="score-pill">
-                        {h.score.toFixed(mode === "hybrid" ? 4 : 2)}
-                        {mode === "hybrid" &&
-                          ` (lex ${(h.lexical_score ?? 0).toFixed(1)} · vec ${(h.dense_score ?? 0).toFixed(2)})`}
+                      <span
+                        className="score-pill"
+                        title={
+                          mode === "hybrid"
+                            ? `by words ${(h.lexical_score ?? 0).toFixed(1)}, by similarity ${(h.dense_score ?? 0).toFixed(2)}`
+                            : undefined
+                        }
+                      >
+                        score {h.score.toFixed(mode === "hybrid" ? 4 : 2)}
                       </span>
                     </div>
                     <p className="muted">{h.text}</p>
@@ -303,11 +313,11 @@ export function Memory() {
       {inspected && (
         <section className="card">
           <h3>
-            Brief &amp; Schema: {inspected.title || inspected.file_name}
+            {inspected.title || inspected.file_name}
             {inspected.sheet ? ` (${inspected.sheet})` : ""}
           </h3>
           {loadingInspector ? (
-            <p className="muted">Loading stored brief…</p>
+            <p className="muted">Loading…</p>
           ) : (
             <>
               {brief && (
@@ -323,13 +333,14 @@ export function Memory() {
                 <DataTable
                   columns={[
                     { name: "name", type: "text", label: "Column" },
-                    { name: "role", type: "text", label: "Role" },
+                    { name: "role", type: "text", label: "It is" },
                     { name: "type", type: "text", label: "Type" },
                     { name: "category", type: "text", label: "Category" },
                     { name: "total", type: "decimal", label: "Total" },
-                    { name: "distinct", type: "int", label: "Distinct" },
+                    { name: "distinct", type: "int", label: "Different values" },
                   ]}
-                  rows={columns.map((c) => [c.label || c.name, c.role, c.type, c.category ?? "—", c.total, c.distinct])}
+                  rows={columns.map((c) => [c.label || c.name, roleWord(c.role), typeWord(c.type), c.category ?? "—",
+                    c.total === null ? null : show(c.total, c.type, "measure"), c.distinct])}
                   limit={30}
                 />
               )}
@@ -341,16 +352,15 @@ export function Memory() {
       <section className="card">
         <div className="ask-lib-head">
           <div>
-            <h3>Ask Across Library</h3>
+            <h3>Ask the library</h3>
             <p className="muted">
-              Leave target set to Auto-route to retrieve the right sheet automatically via Hybrid RRF, or pin one
-              sheet.
+              I find the sheet your question is about and say which one I used. You can also choose it yourself.
             </p>
           </div>
           <label className="scope-select">
-            <span>Target sheet</span>
+            <span>Sheet</span>
             <select value={targetReport} onChange={(e) => setTargetReport(e.target.value)}>
-              <option value="">Auto-route across library</option>
+              <option value="">Find it for me</option>
               {reports.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.file_name}
@@ -371,11 +381,11 @@ export function Memory() {
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask a question across your remembered reports (e.g., Total stock value by warehouse)…"
-            aria-label="Question across report library"
+            placeholder="For example: total stock value by warehouse"
+            aria-label="Question to the library"
           />
           <button className="primary" disabled={asking || !question.trim() || reports.length === 0}>
-            {asking ? "Querying…" : "Ask library"}
+            {asking ? "Working…" : "Ask"}
           </button>
         </form>
 
@@ -384,6 +394,7 @@ export function Memory() {
             {answers.map((a, idx) => (
               <article key={idx} className={`answer ${a.status}`}>
                 <p className="question">{a.question}</p>
+                {a.read_as && <p className="read-as">Read as: {a.read_as}</p>}
                 {a.status !== "answered" ? (
                   <p className="declined">
                     <span className="tag">{a.status === "clarify" ? "Which report?" : "Not answered"}</span>

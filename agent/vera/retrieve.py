@@ -48,7 +48,7 @@ class HashEmbedder:
         vectors: list[list[float]] = []
         for text in texts:
             vec = [0.0] * self.dim
-            tokens = re.findall(r"[a-z0-9]+", str(text).lower())
+            tokens = re.findall(r"[^\W_]+", str(text).lower())
             for tok in tokens:
                 if len(tok) < 2:
                     continue
@@ -156,3 +156,18 @@ def rrf_fuse(
             )
         )
     return out
+
+
+def report_rrf(lexical_hits: Sequence[Any], dense_hits: Sequence[Any],
+               *, k: int = RRF_K) -> list[tuple[str, float]]:
+    """Fuse distinct report ranks: repeated descriptors cannot earn repeated votes.
+
+    Each backend contributes at most one vote per report, based on its first hit.
+    This is an experimental scoring arm, not the default router.
+    """
+    scores: dict[str, float] = {}
+    for hits in (lexical_hits, dense_hits):
+        ranked = list(dict.fromkeys(hit.report_id for hit in hits))
+        for rank, rid in enumerate(ranked, 1):
+            scores[rid] = scores.get(rid, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))

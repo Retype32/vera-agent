@@ -195,6 +195,19 @@ button.primary {
   font-weight: 600;
 }
 
+button.danger {
+  background: var(--bad-soft);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 input,
 select {
   border: 1px solid var(--line);
@@ -265,23 +278,48 @@ select {
   color: var(--muted);
 }
 
+.empty .actions {
+  justify-content: center;
+  margin-top: 22px;
+}
+
+.empty .actions button {
+  padding: 10px 18px;
+}
+
+.empty .fine {
+  font-size: 13px;
+  margin-top: 18px;
+}
+
+.reports[hidden] {
+  display: none;
+}
+
 /* ---------- tabs and cards ---------- */
 
 .tabs {
   display: flex;
+  overflow-x: auto;
   gap: 4px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 14px;
 }
 
 .tabs button {
+  flex: none;
+  white-space: nowrap;
   border: none;
   background: none;
   border-radius: 0;
   padding: 9px 14px;
   color: var(--muted);
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+}
+
+.tabs button:hover:not([aria-selected="true"]) {
+  color: var(--ink);
+  border-bottom-color: transparent;
 }
 
 .tabs button[aria-selected="true"] {
@@ -511,9 +549,12 @@ table.columns td.found em {
   font-style: normal;
 }
 
-table.columns input,
-table.columns select {
+table.columns input {
   min-width: 130px;
+}
+
+table.columns select {
+  min-width: 168px;
 }
 
 /* ---------- ask ---------- */
@@ -543,12 +584,19 @@ table.columns select {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 14px 16px;
+  scroll-margin-top: 12px;
 }
 
 .question {
   color: var(--muted);
   margin: 0 0 6px;
   font-size: 14px;
+}
+
+.read-as {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 6px;
 }
 
 .question::before {
@@ -560,6 +608,10 @@ table.columns select {
   font-weight: 600;
   margin: 2px 0;
   white-space: pre-wrap;
+}
+
+.figure::first-letter {
+  text-transform: uppercase;
 }
 
 .chat-reply {
@@ -616,6 +668,7 @@ table.columns select {
 
 .tag {
   display: inline-block;
+  white-space: nowrap;
   font-size: 11.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -981,4 +1034,22 @@ pre {
   .figure {
     font-size: 17px;
   }
+}
+
+
+/* Synthetic report walkthrough uses the real local API, not canned responses. */
+.demo-guide {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.demo-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-steps .on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
 }

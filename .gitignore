@@ -19,3 +19,7 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Release staging and generated artifacts
+/release/
+/generated-demo.html

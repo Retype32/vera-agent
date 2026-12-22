@@ -1,6 +1,6 @@
 //! `vera-core`: the command-line face of the core. JSON in, JSON out.
 //!
-//!   vera-core layout FILE [--sheet NAME] [--out DATA.csv]
+//!   vera-core layout FILE [--sheet NAME] [--table N] [--out DATA.csv]
 //!   vera-core sheets FILE
 //!   vera-core check        < {"schema": …, "plan": …, "limits": …}
 //!   vera-core compile      < the same
@@ -40,6 +40,23 @@ fn checked(request: &PlanRequest) -> plan::Checked {
     }
 }
 
+/// What each table on a sheet is, in enough words to choose one.
+fn summaries(found: &[layout::Table]) -> Vec<Value> {
+    found
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            json!({
+                "table": i + 1,
+                "title": t.layout.title,
+                "header_row": t.layout.header_row,
+                "rows": t.rows.len(),
+                "columns": t.layout.columns.iter().map(|c| if c.header.is_empty() { &c.name } else { &c.header }).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
 fn run(args: &[String]) -> Result<Value, String> {
     let command = args.first().map(String::as_str).unwrap_or("");
     match command {
@@ -47,17 +64,43 @@ fn run(args: &[String]) -> Result<Value, String> {
             let mut file: Option<PathBuf> = None;
             let mut sheet: Option<String> = None;
             let mut out: Option<PathBuf> = None;
+            let mut number: Option<usize> = None;
             let mut rest = args[1..].iter();
             while let Some(arg) = rest.next() {
                 match arg.as_str() {
                     "--sheet" => sheet = Some(rest.next().ok_or("--sheet needs a name")?.clone()),
                     "--out" => out = Some(PathBuf::from(rest.next().ok_or("--out needs a path")?)),
+                    "--table" => {
+                        let text = rest.next().ok_or("--table needs a number")?;
+                        number = Some(text.parse().map_err(|_| format!("'{text}' is not a table number"))?);
+                    }
                     other if file.is_none() => file = Some(PathBuf::from(other)),
                     other => return Err(format!("unexpected argument '{other}'")),
                 }
             }
             let file = file.ok_or("layout needs a file")?;
-            let table = layout::analyse_file(&file, sheet.as_deref())?;
+            let grid = vera_core::grid::Grid::read(&file, sheet.as_deref())?;
+            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let table = match (number, layout::analyse(&grid, name)) {
+                (None, Ok(table)) => table,
+                (Some(1), Ok(table)) => table,
+                (Some(n), Ok(_)) => return Err(format!("there is no table {n}: this sheet holds one table")),
+                // Which table is meant is for the person to say, so the choice is listed.
+                (None, Err(error)) => {
+                    let found = layout::tables(&grid, name).unwrap_or_default();
+                    if found.is_empty() {
+                        return Err(error);
+                    }
+                    return Ok(json!({"ok": false, "error": error, "tables": summaries(&found)}));
+                }
+                (Some(n), Err(_)) => {
+                    let mut found = layout::tables(&grid, name)?;
+                    if n == 0 || n > found.len() {
+                        return Err(format!("there is no table {n}: this sheet holds {} tables", found.len()));
+                    }
+                    found.swap_remove(n - 1)
+                }
+            };
             if let Some(out) = out {
                 table.write_csv(&out)?;
             }
@@ -93,7 +136,7 @@ fn run(args: &[String]) -> Result<Value, String> {
             Ok(value)
         }
         "version" | "--version" => Ok(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})),
-        _ => Err("usage: vera-core layout FILE [--sheet NAME] [--out DATA.csv] | sheets FILE | check | compile | plan-schema | solve | version".into()),
+        _ => Err("usage: vera-core layout FILE [--sheet NAME] [--table N] [--out DATA.csv] | sheets FILE | check | compile | plan-schema | solve | version".into()),
     }
 }
 
@@ -102,6 +145,10 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(value) => {
             println!("{value}");
+            // A refusal that lists the tables to choose from is still a refusal.
+            if value["ok"] == json!(false) && value.get("tables").is_some() {
+                return ExitCode::from(2);
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {

@@ -103,6 +103,13 @@ def test_cli_eval_llm_writes_valid_jsonl_against_stubbed_server(tmp_path, monkey
     calls = 0
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            data = json.dumps({"models": [{"name": "stub:4b", "digest": "stub-digest"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_POST(self):  # noqa: N802
             nonlocal calls
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -158,6 +165,7 @@ def test_cli_eval_llm_writes_valid_jsonl_against_stubbed_server(tmp_path, monkey
     assert all(required <= set(row) for row in lines)
     assert all(row["seed"] == 7 and row["family"] == HELD_OUT_FAMILY and row["held_out"] is True for row in lines)
     assert all(row["prompt_tokens"] == 400 and row["output_tokens"] == 30 for row in lines)
+    assert all(row["model_manifest"]["digest"] == "stub-digest" for row in lines)
     assert lines[0]["detail"] == "right"
     assert lines[1]["detail"] == "invalid" and lines[1]["raw"] == "not valid json"
     assert lines[2]["detail"] == "declined_answerable"
@@ -217,3 +225,71 @@ def test_ablation_arms_and_compare_logs(session, shop, tmp_path):
     assert cli.main(["eval-compare", str(log_a), str(log_b)]) == 0
     assert cli.main(["eval", "--planner", "baseline", "--arm", "direct-sql"]) == 2
 
+
+
+def test_direct_sql_eval_isolates_files_and_other_tables(session, shop, tmp_path):
+    from tests.test_llm import Canned
+    from vera.evals.arms import ask_direct_sql
+
+    path = tmp_path / "synthetic.csv"
+    path.write_text("secret\nsynthetic-canary\n")
+    session.store.db.execute("CREATE TABLE unrelated(secret VARCHAR)")
+    session.store.db.execute("INSERT INTO unrelated VALUES ('synthetic-canary')")
+    for query in (
+        f"SELECT * FROM read_csv_auto('{path.as_posix()}')",
+        "SELECT * FROM unrelated",
+        f"SELECT * FROM {shop.table}; SELECT 1",
+    ):
+        result = ask_direct_sql(session.store, shop, "untrusted", Canned(json.dumps({"action": "sql", "sql": query})))
+        assert result.status == "cannot_answer" and not result.rows
+    assert session.store.query("SELECT * FROM unrelated")[1] == [("synthetic-canary",)]
+    assert session.store.has_table(shop.table)
+
+def test_matrix_refuses_missing_model_before_writing(tmp_path, monkeypatch):
+    from vera.evals import matrix
+    monkeypatch.setattr(matrix, "choose_planner", lambda *args, **kwargs: BaselinePlanner())
+    import pytest
+    with pytest.raises(ValueError, match="identifiable Ollama digest"):
+        matrix.run_matrix(tmp_path / "matrix", "missing", suite="synthetic", seed=7, per_family=1)
+    assert not (tmp_path / "matrix").exists()
+
+
+def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
+    from vera.evals import matrix
+    from vera.evals.arms import ARMS
+
+    class Chat:
+        num_ctx = 8192
+        num_predict = 1024
+        num_thread = None
+
+        def model_info(self):
+            return {"name": "stub:latest", "digest": "test"}
+
+    class Planner:
+        chat = Chat()
+
+    calls = []
+    monkeypatch.setattr(matrix, "choose_planner",
+                        lambda kind, **kw: BaselinePlanner() if kind == "baseline" else Planner())
+    monkeypatch.setattr(matrix, "extract_chat", lambda planner: getattr(planner, "chat", None))
+
+    def fake_eval(planner, *, seed, per_family, arm, log):
+        calls.append((seed, per_family, arm))
+        log.write_text(json.dumps({"question": "test", "grade": "right", "arm": arm}), encoding="utf-8")
+        return "synthetic stub"
+
+    monkeypatch.setattr(matrix, "run_eval", fake_eval)
+    output = tmp_path / "matrix"
+    result = matrix.run_matrix(output, "stub:latest", suite="synthetic", seed=42, per_family=2)
+    assert calls == [(42, 2, arm) for arm in ("plan", "plan", *ARMS)]
+    assert len(list(output.glob("*.jsonl"))) == 6 and "comparison" in result
+
+
+def test_the_evaluation_reports_the_harder_layouts():
+    text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
+    assert "## Harder layouts" in text
+    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("greek", 2)):
+        assert f"| {variant} | 1 | 1 | {questions} | 0 | 0 |" in text
+    for variant in ("stacked", "beside"):
+        assert f"| {variant} | 1 | 1 |" in text

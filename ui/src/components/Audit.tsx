@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { plural } from "../format";
-import type { Cell, Finding, Report, SolveResult } from "../types";
+import type { Finding, Report, SolveResult } from "../types";
 import { DataTable } from "./DataTable";
+import { FileRows } from "./FileRows";
 
 function FindingCard({ report, finding }: { report: Report; finding: Finding }) {
-  const [rows, setRows] = useState<{ columns: string[]; rows: Cell[][] } | null>(null);
   return (
     <details className={`finding ${finding.severity}`}>
       <summary>
@@ -15,13 +15,7 @@ function FindingCard({ report, finding }: { report: Report; finding: Finding }) 
       </summary>
       {finding.why && <p className="muted">{finding.why}</p>}
       {finding.table && <DataTable columns={finding.table.columns.map((name) => ({ name }))} rows={finding.table.rows} />}
-      {!rows ? (
-        <button onClick={() => void api.rows(report.id, finding.rows).then(setRows)}>
-          Show {plural(finding.rows.length, "row")} from the file
-        </button>
-      ) : (
-        <DataTable columns={rows.columns.map((name) => ({ name }))} rows={rows.rows} caption="From the file" />
-      )}
+      <FileRows report={report} rows={finding.rows} label={`Show ${plural(finding.rows.length, "row")} from the file`} />
     </details>
   );
 }
@@ -126,9 +120,8 @@ export function Audit({ report }: { report: Report }) {
       <section className="card">
         <h3>Things in this report worth a look</h3>
         <p className="muted">
-          These checks know nothing about this kind of report. They run on what I worked out about its columns: repeated
-          rows, amounts far from usual, pairings that hold everywhere but once. A finding is a place to look, not a
-          verdict.
+          I look for repeated rows, amounts far from usual, and pairs of values that go together everywhere but once. A
+          finding is a place to look, not proof that something is wrong.
         </p>
         {error && <p className="banner error">{error}</p>}
         {!findings && !error && <p className="muted">Looking…</p>}

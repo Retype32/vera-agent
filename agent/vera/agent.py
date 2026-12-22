@@ -3,9 +3,9 @@
     question → planner proposes a plan → core checks it → (errors go back to the planner)
              → store runs it → answer worded from the result
 
-The planner is the only part that guesses. Nothing it proposes runs unchecked, no
-figure in an answer comes from anywhere but a query result, and when the question
-cannot be answered from the report the agent says so.
+Nothing the planner proposes runs unchecked. Query answers are rendered from checked
+result cells; planning can still misunderstand a question. Optional conversational
+prose uses weaker figure checks and is not equivalent to verified query results.
 
 A manager's question ("how are we doing?", "what needs attention?") is not a request
 for one figure; it is answered from the brief (`vera.insights`), a fixed set of queries
@@ -22,23 +22,18 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights
+from vera.counting import rows_or_things
+from vera.coverage import nameless_winner, overlooked, ranked_amounts
 from vera.engine import PlanRun, run_plan
+from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
+from vera.restate import plural, restate
 from vera.store import Store
+from vera.totals import InnerTotal, inner_totals, keep_apart
 
 #: Times the planner may correct a plan the checker refused.
 MAX_REPAIRS = 2
-
-
-def _plural(noun: str, count: int) -> str:
-    if count == 1:
-        return noun
-    if noun.endswith("y") and len(noun) >= 2 and noun[-2] not in "aeiou":
-        return noun[:-1] + "ies"
-    if noun.endswith(("s", "x", "z", "ch", "sh")):
-        return noun + "es"
-    return noun + "s"
 
 
 @dataclass
@@ -71,6 +66,10 @@ class Answer:
     trace: list[dict[str, Any]] = field(default_factory=list)
     attempts: list[Attempt] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: What was computed, in words, so that a misread question can be seen.
+    read_as: str = ""
+    #: Visible numeric summary cells bound to the corresponding checked result row and SQL step.
+    claims: list[wording.CellClaim] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,10 +109,16 @@ class Agent:
             store, report, measure, groups or None))
         #: Answer managerial questions from the brief. Off, every question goes to the planner.
         self.managerial = managerial
-        #: Optional local model used to phrase verified summary answers conversationally (gated by check_figures).
+        #: Optional local model used for briefing and conversational follow-ups (gated by check_figures).
         self.wording_chat = wording_chat
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
+        self._totals_cache: dict[str, list[InnerTotal]] = {}
+
+    def _totals_in(self, report: Report) -> list[InnerTotal]:
+        if report.id not in self._totals_cache:
+            self._totals_cache[report.id] = inner_totals(self.store, report)
+        return self._totals_cache[report.id]
 
     def _findings_for(self, report: Report) -> list[audits.Finding]:
         if report.id not in self._findings_cache:
@@ -168,7 +173,12 @@ class Agent:
         if wanted is not None:
             return self._from_brief(report, question, *wanted, history=history)
         for _ in range(1 + self.max_repairs):
-            proposal = self.planner.propose(question, report, history, feedback)
+            try:
+                proposal = self.planner.propose(question, report, history, feedback)
+            except ModelError as exc:
+                return Answer("cannot_answer", "The local language model did not answer, so this question was not "
+                              f"worked out ({exc}). Check that Ollama is running and ask again.", question,
+                              self.planner.name, attempts=attempts)
             if proposal.action != "plan" or proposal.plan is None:
                 if feedback and any(e["code"] == "unknown_value" for e in feedback):
                     return self._refused(question, attempts)
@@ -193,15 +203,36 @@ class Agent:
                 status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
                 return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
             run = run_plan(self.store, report, proposal.plan)
+            asked, kept_apart, mixed = run.plan, None, None
+            if run.ok:
+                apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                if kept_apart:
+                    run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
-                break
-            feedback = run.errors
+                doubts = self._doubts(question, report, run)
+                if not doubts:
+                    break
+                attempts[-1].errors = doubts
+                run = None
+            feedback = attempts[-1].errors
         if run is None or not run.ok:
             return self._refused(question, attempts)
         result = run.result
         assert result is not None
+        which = (rows_or_things(question, run.plan or {}, report) or mixed
+                 or nameless_winner(run.plan or {}, report, result.columns, result.rows))
+        if which:
+            return Answer("clarify", which, question, self.planner.name, plan=asked, attempts=attempts)
+        read_as = restate(asked, report.profile) if asked else ""
+        if not result.rows and result.shape == "summary":
+            # "No rows match" is no figure: more often the question was misread than answered.
+            return Answer("cannot_answer", f"No row of the report fits that. I looked for: {read_as}.", question,
+                          self.planner.name, plan=asked, attempts=attempts, read_as=read_as)
+        if result.shape == "summary" and len(result.rows) == 1 and all(c in (None, "") for c in result.rows[0]):
+            return Answer("cannot_answer", f"The report holds no figure for that. I looked for: {read_as}.", question,
+                          self.planner.name, plan=asked, attempts=attempts, read_as=read_as)
         source_rows: list[int] = []
         if result.shape == "rows" and result.columns and result.columns[0]["name"] == "_row":
             source_rows = [row[0] for row in result.rows]
@@ -209,21 +240,26 @@ class Agent:
             known = report.profile.column(column["name"])
             column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
-        notes = [w["message"] for w in run.warnings]
+        notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
+        unsound = insights.failed_checks(report)
+        if unsound:
+            notes.append(unsound)
         tie = self._tie_note(report, run, result)
         if tie:
             notes.append(tie)
-        context = insights.context_note(result.columns, result.rows, result.truncated)
+        context = insights.context_note(run.plan or {}, result.columns, result.rows, result.truncated)
         if context:
             notes.append(context)
         if result.truncated:
             notes.append(f"Only the first {len(result.rows)} rows are shown.")
-        spoken = (wording.word_with_model(self.wording_chat, question, result, report.profile, notes)
-                  if self.wording_chat is not None else None)
+        # Do not let generated prose mix a verified number with the wrong entity, date or metric.
+        # Render the result directly and expose row-bound evidence for the displayed summary cells.
         return Answer(
-            "answered", spoken or wording.render(result, report.profile), question, self.planner.name,
+            "answered", wording.render(result, report.profile), question, self.planner.name,
             columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
             plan=run.plan, attempts=attempts, notes=notes,
+            read_as=read_as,
+            claims=wording.summary_claims(result, report.profile),
             trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
                     "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
                     "truncated": s.truncated} for s in run.steps],
@@ -282,7 +318,7 @@ class Agent:
                 singular = (col_prof.label if col_prof and col_prof.label else groups[0].replace("_", " ")).lower()
             else:
                 singular = "group"
-        noun = _plural(singular, extra)
+        noun = plural(singular, extra)
         verb = "ties" if extra == 1 else "tie"
         if limit == 1:
             return (f"{extra} other {noun} {verb} at {by_label} = {shown_val} ({total_tied} in all); "
@@ -338,6 +374,17 @@ class Agent:
             trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
                     "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
 
+    @staticmethod
+    def _doubts(question: str, report: Report, run: PlanRun) -> list[dict[str, str]]:
+        """Why a plan that ran may still answer another question than the one asked."""
+        if not run.plan or run.result is None:
+            return []
+        doubts = [w for w in run.warnings if w["code"] == "unused_step"]
+        for found in (ranked_amounts(run.plan, report), overlooked(question, run.plan, report, run.result.rows)):
+            if found:
+                doubts.append(found)
+        return doubts
+
     def _refused(self, question: str, attempts: list[Attempt]) -> Answer:
         """No valid plan after every try: say what stood in the way, in the checker's words."""
         errors = attempts[-1].errors if attempts else []
@@ -345,6 +392,12 @@ class Agent:
         if unknown:
             # The question names something the report does not hold: ask, do not guess.
             return Answer("clarify", unknown[0]["message"] + " Which did you mean?", question,
+                          self.planner.name, attempts=attempts)
+        overlooked_names = next((e for e in errors if e["code"] == "overlooked"), None)
+        if overlooked_names:
+            named = overlooked_names["message"].removeprefix("The question names ").partition(", and the plan")[0]
+            return Answer("cannot_answer", f"I could not find a place in this report for {named}, so I have not "
+                          "answered. Please check the name, or ask with the report's own words.", question,
                           self.planner.name, attempts=attempts)
         detail = errors[0]["message"] if errors else "no plan was proposed"
         return Answer("cannot_answer", f"I could not form a valid query for that ({detail})", question,

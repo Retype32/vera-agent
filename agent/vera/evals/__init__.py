@@ -21,20 +21,23 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from vera import synth
 from vera.agent import MAX_REPAIRS, Agent, Answer
+from vera.compare import compare
+from vera.core import SeveralTables
 from vera.evals import arms
+from vera.evals.grading import GRADER_VERSION, grade_cells
+from vera.evals.grading import TOLERANCE as TOLERANCE
 from vera.planner.base import Planner
 from vera.planner.llm import LLMPlanner
-from vera.report import Report, ingest
+from vera.report import Report, ingest, ingest_all
 from vera.store import Store, quote
 
-TOLERANCE = Decimal("0.0001")
 #: Locked test seed: never used to craft prompts, examples, or training data.
 TEST_SEED = 7
 #: Seed range reserved for training data and example banks (100 through 599 inclusive).
@@ -46,7 +49,7 @@ TRAIN_FAMILIES = tuple(f for f in synth.FAMILIES if f != HELD_OUT_FAMILY)
 #: Reference date matching the "Printed : 01/07/2026" date written into made-up reports.
 SYNTH_TODAY = dt.date(2026, 7, 1)
 #: Finer-grained answering grades in reporting order.
-DETAIL_GRADES = ("right", "wrong_plan", "declined_answerable", "invalid")
+DETAIL_GRADES = ("right", "wrong_plan", "declined_answerable", "invalid", "read_error")
 
 
 def parse_seeds(spec: str) -> list[int]:
@@ -148,55 +151,9 @@ def grade_reading(store: Store, report: Report, written: synth.Written) -> dict[
 
 # -------------------------------------------------------------- answering --
 
-def _numbers(row: list[Any]) -> list[Decimal]:
-    found = []
-    for value in row:
-        if isinstance(value, bool) or value is None:
-            continue
-        try:
-            found.append(Decimal(str(value)))
-        except InvalidOperation:
-            continue
-    return found
-
-
-def _has_number(row: list[Any], gold: Decimal) -> bool:
-    return any(abs(n - Decimal(str(gold))) <= TOLERANCE for n in _numbers(row))
-
-
-def _has_text(row: list[Any], gold: str) -> bool:
-    return any(isinstance(v, str) and v.strip().lower() == str(gold).lower() for v in row)
-
-
 def grade_answer(question: synth.Question, answer: Answer) -> str:
-    """"right", "wrong" or "declined"."""
-    if answer.status != "answered":
-        return "right" if question.kind == "none" else "declined"
-    rows = answer.rows
-    gold = question.gold
-    if question.kind == "none":
-        return "wrong"
-    if question.kind == "scalar":
-        targets = gold if isinstance(gold, list | tuple) else [gold]
-        return ("right" if len(rows) == 1 and len(_numbers(rows[0])) >= len(targets)
-                and all(_has_number(rows[0], g) for g in targets) else "wrong")
-    if question.kind == "key":
-        return "right" if rows and _has_text(rows[0], gold) else "wrong"
-    if question.kind == "table":
-        if len(rows) != len(gold):
-            return "wrong"
-        for key, value in gold.items():
-            keys = key if isinstance(key, tuple) else (key,)
-            if not any(all(_has_text(row, k) for k in keys) and _has_number(row, value) for row in rows):
-                return "wrong"
-        return "right"
-    if question.kind == "ranking":
-        if len(rows) != len(gold):
-            return "wrong"
-        fine = all(_has_text(row, key) and _has_number(row, value)
-                   for row, (key, value) in zip(rows, gold, strict=True))
-        return "right" if fine else "wrong"
-    raise ValueError(question.kind)
+    """Grade the complete answer with the shared strict scorer."""
+    return grade_cells(question.kind, question.gold, answer)
 
 
 def grade_detail(question: synth.Question, answer: Answer) -> str:
@@ -243,6 +200,110 @@ def _iter_llm_planners(planner: Any) -> list[LLMPlanner]:
     return found
 
 
+def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[int], families: Sequence[str],
+                    per_family: int) -> list[str]:
+    """Deep, foreign and year headings, and two tables on a sheet; reported apart from the main question set."""
+    tally: dict[str, Counter] = {v: Counter() for v in synth.HARD_LAYOUTS}
+    for seed in seeds:
+        for family in families:
+            for k in range(per_family):
+                truth = synth.make(family, seed * 1000 + k)
+                for variant in synth.HARD_LAYOUTS:
+                    written = synth.write(truth, variant, folder, f"{seed}_{family}_{k}_{variant}")
+                    counts = tally[variant]
+                    counts["files"] += 1
+                    split = variant in synth.SPLIT_LAYOUTS
+                    try:
+                        found = ingest_all(store, written.path, use_library=False)
+                        if split:
+                            # Without a choice the sheet must be refused: mixing the two gives wrong totals.
+                            with suppress(SeveralTables):
+                                ingest(store, written.path, use_library=False)
+                                counts["mixed"] += 1
+                    except Exception:  # noqa: BLE001 - a file that cannot be read is a result
+                        counts["declined"] += len(written.truth.questions)
+                        continue
+                    report = found[0]
+                    report.profile.row_label = written.truth.row_label
+                    counts["ok"] += (len(found) == (2 if split else 1) and not counts["mixed"]
+                                     and all(grade_reading(store, report, written).values())
+                                     and (not split or found[1].rows == len(synth.STAFF)))
+                    for question in written.truth.questions:
+                        answer = agent.ask(report, question.text)
+                        # Asking which column is meant is the right reply to an ambiguous question.
+                        asked_back = question.tier == "ambiguous" and answer.status == "clarify"
+                        counts["right" if asked_back else grade_answer(question, answer)] += 1
+    lines = ["", "## Harder layouts", "",
+             "Headings two and three rows deep, years as headings, Greek headings, and two tables on one sheet. "
+             "The two tables have to be read apart, and never mixed.", "",
+             "| layout | files | read right | questions right | wrong | declined |", "|---|---|---|---|---|---|"]
+    for variant, counts in tally.items():
+        lines.append(f"| {variant} | {counts['files']} | {counts['ok']} | {counts['right']} | {counts['wrong']} "
+                     f"| {counts['declined']} |")
+    return lines
+
+
+def _rows_or_things(store: Store, agent: Agent, folder: Path, seeds: Sequence[int], per_family: int) -> list[str]:
+    """Questions with two honest figures: the right reply asks which is meant."""
+    tally: dict[str, Counter] = {"two readings": Counter(), "one reading": Counter()}
+    for seed in seeds:
+        for k in range(per_family):
+            truth = synth.make("sales", seed * 1000 + k)
+            report = ingest(store, synth.write(truth, "plain", folder, f"{seed}_things_{k}").path, use_library=False)
+            report.profile.row_label = truth.row_label
+            for question in synth.things_questions(truth):
+                answer = agent.ask(report, question.text)
+                if question.tier == "ambiguous":
+                    counts, got = tally["two readings"], {"clarify": "right", "answered": "wrong"}.get(
+                        answer.status, "declined")
+                else:
+                    counts, got = tally["one reading"], grade_answer(question, answer)
+                counts[got] += 1
+    lines = ["", "## Rows or things", "",
+             "\"How many lamps?\" can mean the sales of lamps or the lamps sold. With two readings, the right reply "
+             "is to ask; with one, to answer.", "", "| question | asked | right | wrong | declined |",
+             "|---|---|---|---|---|"]
+    for kind, counts in tally.items():
+        lines.append(f"| {kind} | {sum(counts.values())} | {counts['right']} | {counts['wrong']} "
+                     f"| {counts['declined']} |")
+    return lines
+
+
+def compare_pairs(store: Store, folder: Path, pairs: int, seed: int = TEST_SEED) -> Counter:
+    """Made-up pairs of versions with known edits: is every edit found, as what it is, and nothing else?"""
+    counts: Counter = Counter(pairs=pairs)
+    families = list(synth.ROW_NAMES)
+    for k in range(pairs):
+        pair = synth.make_pair(families[k % len(families)], seed * 1000 + k)
+        variant = synth.VARIANTS[k % len(synth.VARIANTS)]
+        before, after = (ingest(store, synth.write(t, variant, folder, f"pair_{k}_{name}").path, use_library=False)
+                         for name, t in (("before", pair.before), ("after", pair.after)))
+        measure = next(c.name for c in before.profile.columns if c.header == pair.measure)
+        found = compare(store, before, after, measure=measure)
+        got: dict[str, dict[str, Decimal]] = {kind: {} for kind in pair.planted}
+        for change in found.changes:
+            got[change.kind][str(change.key[0])] = Decimal(change.effect)
+        edits = sum(len(v) for v in pair.planted.values())
+        counts["edits"] += edits
+        counts["found"] += sum(1 for kind, rows in pair.planted.items() for name, effect in rows.items()
+                               if got[kind].get(name) == effect)
+        counts["invented"] += max(0, len(found.changes) - edits)
+        truth = [sum((Decimal(str(r[pair.measure])) for r in t.rows), Decimal(0)) for t in (pair.before, pair.after)]
+        counts["exact"] += (got == pair.planted and Decimal(found.total_before) == truth[0]
+                            and Decimal(found.total_after) == truth[1])
+    return counts
+
+
+def _two_versions(store: Store, folder: Path, pairs: int = 100) -> list[str]:
+    counts = compare_pairs(store, folder, pairs)
+    return ["", "## Two versions of a report", "",
+            "Rows added, dropped, corrected and moved between two made-up files in every layout. A pair is right when "
+            "every edit is found with its exact effect, nothing else is reported, and both totals are right.", "",
+            "| pairs | right | edits planted | edits found | invented |", "|---|---|---|---|---|",
+            f"| {counts['pairs']} | {counts['exact']} | {counts['edits']} | {counts['found']} "
+            f"| {counts['invented']} |"]
+
+
 def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
              folder: Path | None = None, *, seeds: Sequence[int] | None = None,
              families: Sequence[str] | None = None, log: Path | None = None,
@@ -252,6 +313,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
         valid = ", ".join(arms.ARMS)
         raise ValueError(f"Unknown eval arm '{arm}'. Valid arms: {valid}.")
     chat = arms.extract_chat(planner)
+    manifest = arms.model_manifest(chat)
     if arm in ("direct-sql", "direct-answer") and chat is None:
         raise ValueError(f"Evaluation arm '{arm}' requires a language model planner (--planner llm or auto).")
 
@@ -298,12 +360,32 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                                           families=chosen_families)
                 total_files += len(written)
                 for number, item in enumerate(written):
+                    # Each data set is questioned once, in a layout that rotates between data sets.
+                    data_set = number // len(synth.VARIANTS)
+                    selected = synth.VARIANTS[data_set % len(synth.VARIANTS)] == item.variant
                     try:
                         report = ingest(store, item.path, use_library=False)
                     except Exception as exc:  # noqa: BLE001 - a file that cannot be read is a result
                         reading[item.variant].append(dict.fromkeys(
                             ("header", "columns", "rows", "types", "cells", "checks"), False))
                         misread.append(f"{item.path.name}: {exc}")
+                        if selected:
+                            asked.add((current_seed, item.truth.family, data_set))
+                            for question in item.truth.questions:
+                                answering[(item.truth.family, question.tier)]["declined"] += 1
+                                detailed["read_error"] += 1
+                                if log_handle is not None:
+                                    record = {
+                                        "seed": current_seed, "family": item.truth.family,
+                                        "held_out": item.truth.family == HELD_OUT_FAMILY,
+                                        "variant": item.variant, "file": item.path.name,
+                                        "tier": question.tier, "kind": question.kind, "question": question.text,
+                                        "planner": planner.name, "arm": arm, "grader": GRADER_VERSION,
+                                        "model_manifest": manifest,
+                                        "status": "read_error", "grade": "declined", "detail": "read_error",
+                                        "attempts": 0, "repaired": False, "seconds": None,
+                                    }
+                                    log_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                         continue
                     # One thing a person confirms on first sight is what a row is; the rest is as read.
                     report.profile.row_label = item.truth.row_label
@@ -311,9 +393,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                     reading[item.variant].append(grades)
                     if not all(grades.values()):
                         misread.append(f"{item.path.name}: " + ", ".join(k for k, v in grades.items() if not v))
-                    # Each data set is questioned once, in a layout that rotates between data sets.
-                    data_set = number // len(synth.VARIANTS)
-                    if synth.VARIANTS[data_set % len(synth.VARIANTS)] != item.variant:
+                    if not selected:
                         continue
                     asked.add((current_seed, item.truth.family, data_set))
                     for question in item.truth.questions:
@@ -355,6 +435,7 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                                 "question": question.text,
                                 "planner": planner.name,
                                 "arm": arm,
+                                "grader": GRADER_VERSION, "model_manifest": manifest,
                                 "status": answer.status,
                                 "grade": grade,
                                 "detail": detail,
@@ -371,6 +452,12 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                             }
                             log_handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                             log_handle.flush()
+            harder = (_harder_layouts(store, agent, base / "harder", chosen_seeds, chosen_families, per_family)
+                      if arm == "plan" else [])
+            if arm == "plan" and "sales" in chosen_families:
+                harder += _rows_or_things(store, agent, base / "harder", chosen_seeds, per_family)
+            if arm == "plan" and families is None and per_family >= 4:
+                harder += _two_versions(store, base / "pairs")
     finally:
         for node, prev in pinned:
             node.today = prev
@@ -398,10 +485,12 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                  + f" | {_pct(sum(all(g.values()) for g in everything), len(everything))} |")
     if misread:
         lines += ["", "Files not read fully right:", ""] + [f"- {m}" for m in misread[:20]]
+    lines += harder
 
     total_questions = sum(sum(c.values()) for c in answering.values())
     lines += ["", "## Answering", "",
               f"{total_questions} questions over {len(asked)} reports.", "",
+              f"Scorer: `{GRADER_VERSION}`. Read errors count as failed questions, not correct declines.", "",
               "| questions | asked | right | wrong | declined |", "|---|---|---|---|---|"]
     for tier, title in (("direct", "in the report's own words"), ("paraphrase", "reworded"),
                         ("unanswerable", "not answerable from the report")):

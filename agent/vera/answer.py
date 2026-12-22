@@ -1,15 +1,17 @@
 """Putting a result into words, and checking words against results.
 
-The default wording is built by code from the result, so it cannot be wrong about a
-figure. When a language model words an answer instead, `check_figures` holds it to the
-same standard: every number in its text must be a number in the result.
+Quantitative query answers are rendered directly from checked result cells and expose
+structured evidence. Prose written by a model is checked twice: every number must be in
+the results (`check_figures`), and a number of one row may not stand beside the name of
+another (`misplaced_figures`). The second reads English word order, so it is a strong
+sieve and not a proof.
 """
 
 from __future__ import annotations
 
 import inspect
 import re
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -185,6 +187,94 @@ def check_figures(
     return stray
 
 
+#: "500 from North", "60% of it for the South": the name after the figure is the one it belongs to.
+_NAME_FOLLOWS = re.compile(
+    r"^\s*%?\s*(?:[^\W\d]+\s+){0,3}?(?:from|for|in|at|by|to|with|under|on)\s+(?:the\s+)?[*_`\"']*$")
+#: "At 500, North is ahead": so is this one.
+_FIGURE_OPENS = re.compile(r"(?:^|[\n,;.!?]\s*)(?:at|with)\s+[€$£]?\s*$", re.IGNORECASE)
+
+
+def _names_and_figures(results: list[StepResult]) -> tuple[dict[str, set[Decimal]], set[Decimal]]:
+    """For each name in the results, the figures of its rows; and the figures of rows without a name."""
+    own: dict[str, set[Decimal]] = {}
+    unnamed: set[Decimal] = set()
+    for result in results:
+        kinds = [c.get("type", "") for c in result.columns]
+        for row in result.rows:
+            names, figures = [], set()
+            for i, (kind, value) in enumerate(zip(kinds, row, strict=True)):
+                if value is None or isinstance(value, bool):
+                    continue
+                if kind in ("int", "decimal"):
+                    figures.update(abs(n) for n in _numbers(str(value)))
+                elif kind in ("date", "datetime") and i:
+                    continue  # the span of a total, not the month a row is about
+                elif len(str(value).strip()) > 1:
+                    names.append(str(value).strip().casefold())
+            for name in names:
+                own.setdefault(name, set()).update(figures)
+            if not names:
+                unnamed |= figures
+    return own, unnamed
+
+
+def misplaced_figures(text: str, results: list[StepResult]) -> list[str]:
+    """Figures in `text` that stand beside one name and belong to another, as "500 beside North".
+
+    A figure belongs to the last name before it in its sentence, unless the wording ties
+    it to the next one. Totals, and figures that are in no row, are left to `check_figures`.
+    """
+    own, unnamed = _names_and_figures(results)
+    if len(own) < 2:
+        return []
+    lowered = text.casefold()
+    if len(lowered) != len(text):
+        lowered = text.lower() if len(text.lower()) == len(text) else text
+    spans: list[tuple[int, int, str]] = []
+    for name in sorted(own, key=len, reverse=True):
+        for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", lowered):
+            if all(match.end() <= s or match.start() >= e for s, e, _ in spans):
+                spans.append((*match.span(), name))
+    spans.sort()
+    # Names may hold full stops and digits ("A. Varn", "2026-06"): blank them before looking for either.
+    bare = list(text)
+    for start, end, _ in spans:
+        bare[start:end] = "x" * (end - start)
+    plain_text = "".join(bare)
+    ends = [m.end() for m in re.finditer(r"\n|[.!?](?=\s|$)", plain_text)] + [len(text)]
+    found = []
+    figures = [(m.start(1), m.end(), m.group(1), m.group(2)) for m in _SCALED.finditer(plain_text)]
+    scaled = [(start, end) for start, end, _, _ in figures]
+    figures += [(m.start(), m.end(), m.group(0), "") for m in _NUMBER.finditer(plain_text)
+                if not any(s <= m.start() < e for s, e in scaled)]
+    for start, end, raw, unit in sorted(figures):
+        opens = max((e for e in ends if e <= start), default=0)
+        closes = next(e for e in ends if e >= end)
+        before = [n for n in spans if opens <= n[0] < start]
+        after = [n for n in spans if end <= n[0] < closes]
+        if not before and not after:
+            continue
+        follows = after and (not before or _NAME_FOLLOWS.match(plain_text[end:after[0][0]])
+                             or _FIGURE_OPENS.search(plain_text[opens:start]))
+        name = after[0][2] if follows else before[-1][2]
+        percent = plain_text[end:end + 1] == "%"
+        if _is_among(raw, unit, percent, own[name]) or _is_among(raw, unit, percent, unnamed):
+            continue
+        if any(_is_among(raw, unit, percent, theirs) for other, theirs in own.items() if other != name):
+            found.append(f"{raw}{unit} beside {name}")
+    return found
+
+
+def _is_among(raw: str, unit: str, percent: bool, known: set[Decimal]) -> bool:
+    """Whether a figure as written, "1,200" or "1.2k" or "60%", stands for one of `known`."""
+    number = abs(Decimal(raw.replace(",", "")))
+    if unit:
+        factor = _SCALE_FACTORS[unit.lower()]
+        step = factor / Decimal(10) ** (len(raw.split(".", 1)[1]) if "." in raw else 0)
+        return any(abs(v - number * factor) <= step for v in known)
+    return _matches_known(number, raw, known, is_percent=percent, allow_shorthand=True)
+
+
 def _call_chat(chat: Any, messages: list[dict[str, str]], *, temperature: float | None = None) -> str:
     """Call `chat.chat` passing `temperature` only when the chat backend supports it."""
     if temperature is not None:
@@ -197,37 +287,38 @@ def _call_chat(chat: Any, messages: list[dict[str, str]], *, temperature: float 
     return str(chat.chat(messages))
 
 
-_WORDING_SYSTEM = (
-    "You are Vera, a warm, knowledgeable local analyst helping a colleague review a business report. "
-    "Answer the user's question in 1 to 2 natural, human-sounding sentences using ONLY the exact figures "
-    "in the verified result and notes below. Never invent, estimate, or alter any number."
-)
+@dataclass(frozen=True)
+class CellClaim:
+    """One displayed numeric result cell, bound to its checked query step and row.
 
-
-def word_with_model(chat: Any, question: str, result: StepResult, profile: Profile | None = None,
-                    notes: list[str] | None = None) -> str | None:
-    """Ask a local model to phrase a verified summary result naturally; fall back if any number drifts.
-
-    Only runs on summary results (`shape == 'summary'`) so raw report rows are never sent to a model.
+    `result_row` is a zero-based result index, not a row number in the input file.
+    Context is copied from the same result row, so an entity, period or metric
+    cannot be swapped by generated prose. The trace holds SQL and bound parameters.
     """
-    if result.shape != "summary" or not result.rows or len(result.rows) > SHOWN:
-        return None
-    table = render(result, profile)
-    extra = ("\nNotes:\n" + "\n".join(f"- {n}" for n in notes)) if notes else ""
-    messages = [
-        {"role": "system", "content": _WORDING_SYSTEM},
-        {"role": "user", "content": f"Question: {question}\n\nVerified result:\n{table}{extra}"},
-    ]
-    try:
-        text = _call_chat(chat, messages, temperature=0.35).strip()
-    except Exception:  # noqa: BLE001 - never drop a verified answer if wording fails
-        return None
-    if not text:
-        return None
-    allowed = question + " " + " ".join(notes or [])
-    if check_figures(text, [result], allowed=allowed):
-        return None
-    return text
+
+    step_id: str
+    result_row: int
+    column: str
+    value: Any
+    context: dict[str, Any]
+
+
+def summary_claims(result: StepResult, profile: Profile | None = None) -> list[CellClaim]:
+    """Build evidence only from visible summary cells; do not ask a model to restate them."""
+    if result.shape != "summary":
+        return []
+    indices = [i for i, col in enumerate(result.columns) if col["name"] != "_row"][:MAX_COLUMNS]
+    claims = []
+    for row_index, row in enumerate(result.rows[:SHOWN]):
+        for i in indices:
+            col = result.columns[i]
+            if _kind(col, profile) not in ("int", "decimal") or row[i] is None or isinstance(row[i], bool):
+                continue
+            claims.append(CellClaim(
+                step_id=result.id, result_row=row_index, column=col["name"], value=row[i],
+                context={result.columns[j]["name"]: row[j] for j in indices if j != i},
+            ))
+    return claims
 
 
 _BRIEF_SYSTEM = (
@@ -381,18 +472,23 @@ def _run_verified_prose(
             records.append({"raw": text, "errors": [{"code": "empty", "message": "Empty reply"}], "stats": stats})
             return None, records
         stray = check_figures(text, results, allowed=allowed, allow_shorthand=True)
-        if not stray:
+        # Findings and checks are named by sentences, not by a group or a month.
+        ranked = [r for r in results if r.id in ("headline", "breakdown", "trend")]
+        misplaced = [] if stray else misplaced_figures(text, ranked)
+        if not stray and not misplaced:
             records.append({"raw": text, "errors": [], "stats": stats})
             return text, records
-        err = [{"code": "stray_figure", "message": f"Unverified figure(s): {', '.join(stray)}"}]
+        err = [{"code": "stray_figure", "message": f"Unverified figure(s): {', '.join(stray)}"} if stray else
+               {"code": "misplaced_figure", "message": f"Figure(s) of another row: {', '.join(misplaced)}"}]
         records.append({"raw": text, "errors": err, "stats": stats})
         if attempt == 0:
             messages.append({"role": "assistant", "content": text})
             messages.append({
                 "role": "user",
                 "content": (
-                    f"INTERNAL CHECK (not from the user): Your draft included unverified figure(s): "
-                    f"{', '.join(stray)}. Write a clean replacement reply directly to the user — do NOT "
+                    f"INTERNAL CHECK (not from the user): Your draft included "
+                    f"{'unverified figure(s)' if stray else 'figure(s) that belong to another name'}: "
+                    f"{', '.join(stray or misplaced)}. Write a clean replacement reply directly to the user — do NOT "
                     "apologise or mention this check — using ONLY verified numbers from the dossier or "
                     "earlier turns, with no hypothetical example amounts and no numbered lists."
                 ),

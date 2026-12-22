@@ -14,11 +14,9 @@ checked by code first.
 
 ## Where it is going
 
-Vera is the MVP of a future RAG system. The access that system needs (company document
-stores and systems) is not granted yet. The MVP is built so that retrieval is added
-behind seams that already exist: a report library, a retriever interface with a keyword
-implementation, and citations on every answer. Retrieval decides which reports and
-passages to use; checked plans compute the figures, in the MVP and in the RAG alike.
+The engine is meant to be used from more than one place: its own page, a command line, and an
+assistant through the connector. Retrieval decides which report to use; checked plans
+compute the figures, whoever asks.
 
 ## Research questions
 
@@ -36,11 +34,11 @@ passages to use; checked plans compute the figures, in the MVP and in the RAG al
 The claim to test is that verification moves errors from "wrong" to "declined", and that
 this matters more for audit work than raw coverage does.
 
-## What exists (v0.3)
+## What exists
 
 | Stage | Where | State |
 |---|---|---|
-| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts; 10/10 on held-out domains |
+| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 144/144 on harder ones (deep, year and Greek headings, two tables on a sheet); 10/10 on held-out domains; 783 of 831 real published tables give a table |
 | Roles and relations | `agent/vera/profile.py` | built; finds `a = b − c`, `a = b + c`, sums of runs, equal columns |
 | Self-check | `profile.check_totals`, relations | built |
 | Remember confirmed readings | `profile.remember / recall` | built; matches by columns, tolerates a missing column |
@@ -56,6 +54,14 @@ this matters more for audit work than raw coverage does.
 | Categories | `agent/vera/categorize.py` | built; six of six made-up kinds placed right |
 | Manager's brief | `agent/vera/insights.py` | built: headline, breakdowns with A/B/C classes, trend, exceptions, checks, attention |
 | Memory & Hybrid RAG retrieval | `agent/vera/memory.py`, `retrieve.py` | built: single DuckDB file, SQL TF-IDF + Jaro-Winkler, `mem_embeddings` (`HashEmbedder` / `OllamaEmbedder`), RRF fusion; see [memory.md](memory.md) |
+| Two versions of a report | `agent/vera/compare.py` | built; 100/100 made-up pairs with planted edits; CLI, HTTP, page |
+| Rows or things | `agent/vera/counting.py` | built; asks back when a count could mean units |
+| Names and numbers of the question | `agent/vera/coverage.py` | built; what the plan leaves out is sent back, then declined |
+| Totals among the rows | `agent/vera/totals.py` | built; found by arithmetic or by name, kept out of sums and rankings |
+| Figures beside the right name | `answer.misplaced_figures` | built; a sieve for English word order |
+| Connector for assistants | `connector/` | built; five tools over MCP, separate package; see [connector.md](connector.md) |
+| Real tables, others' questions | `agent/vera/evals/hitbench.py` | built; RealHiTBench, fetched at run time |
+| Folders that run without setup | `scripts/package_*.py`, `release.yml` | built; Windows and Linux used unpacked in CI on every push, macOS at release and not yet tried on a Mac |
 | Docker quickstart | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | built: multi-stage image + loopback-bound Compose (`127.0.0.1:8756`) |
 | Made-up data, ablations & evals | `agent/vera/synth`, `agent/vera/evals/` | built: synthetic 600Q, ablation arms (`eval-compare`), 100Q held-out + WTQ (`eval-public`), retrieval R@k (`eval-retrieval`) |
 
@@ -78,7 +84,8 @@ way to name a table.
 
 The checker (`vera-core check`) refuses a plan that names a missing column, compares a
 date with text, adds up a text column, names a value a listed column does not hold, or
-asks for more rows than the limit. Its messages are written to be handed back to the
+asks for more rows than the limit. It also refuses plans that would run but cannot mean
+what was asked: dividing or subtracting a figure by itself, and conditions no row can meet. Its messages are written to be handed back to the
 model. The compiler emits one `WITH … SELECT` whose values are all parameters.
 
 The JSON Schema for plans is generated per report with that report's column names as
@@ -158,22 +165,34 @@ cannot emit a plan about a column that is not there.
   `wrong > 0` (mostly relative dates such as "last month" and group-max paraphrases),
   `--planner auto` runs `BaselinePlanner` first (0% wrong, ~10 ms) and falls back to
   `qwen3.5:4b` only when the rules decline.
-* **Conversational chat and model-worded summaries, gated by `check_figures`.** To hold
-  normal conversations (greetings, help, follow-ups), `LLMPlanner` supports a `"chat"`
-  action whose text is checked by `answer.check_figures` against an empty result set (so
-  it can never invent report figures), and `FallbackPlanner` routes follow-up turns
-  referring to earlier exchanges to the model with history. In interactive sessions
-  (`vera serve`, `vera chat`, `vera ask`), verified summary results (`shape == "summary"`,
-  never raw report rows) are phrased conversationally by the local model behind
-  `answer.check_figures`, falling back immediately to code wording if any number drifts.
-  `vera eval` keeps `wording_chat = None` so evaluation stays fast and measures planning.
-* **Local conversation logging (`work/logs/conversations.jsonl`).** Every interactive turn
-  through `Session.ask` or `Memory.ask` appends one gitignored JSONL record containing the
-  report's schema metadata (never raw table rows), question, reply, checked plan,
-  parameterised SQL, every planner attempt (including raw model output, checker feedback
-  and Ollama token/timing stats) and turn latency. `vera eval` calls `Agent.ask` directly
-  so synthetic benchmarks never mix into real usage logs; `VERA_CONVERSATION_LOG` lets a
-  person redirect or disable (`off`) logging.
+* **Deterministic quantitative summaries with cell evidence.** A generated sentence
+  can reuse a correct number while attaching it to the wrong entity, metric or period.
+  The query-answer path therefore renders computed cells directly, with `Answer.claims`
+  retaining the checked step ID, zero-based result-row index, metric, raw value and
+  companion values from the same row. The UI presents these under “How I got this”.
+  This deliberately trades free-form numeric wording for traceability and avoids a second
+  model call. The planner still may select the wrong query; narrative follow-ups and
+  investigations retain weaker numeric membership checks and must not be described as fully grounded.
+* **Strict, versioned evaluation (`strict-v2`).** Evaluate complete answer shapes,
+  exact named metrics for extreme values, one-to-one table/WTQ answers, and deliberate
+  abstentions. Read failures remain in the denominator; comparative logs identify
+  scorer version and question-set fingerprint. The historical metrics are preserved
+  rather than silently mixed with the new scoring method. See [methodology](evaluation-methodology.md).
+* **Independent retrieval benchmark (retrieval-v2).** Build gold labels from synthetic workbook
+  family and cell membership, distinguish hit rate from recall, use the actual routing candidate budget,
+  and record seed, relevance-set fingerprint and per-query ranks. Report-level RRF gives each report
+  one vote per backend; retain the existing router until a neural embedding study and actual
+  routing/clarification evaluation support a change.
+* **Local security boundary.** Only plain HTTP loopback model origins are permitted, with redirects and
+  proxies disabled. Exact installed tags and model digests help reproduce ablations. The browser API
+  refuses nonlocal Host and cross-origin requests. The weak direct-SQL arm is benchmark-only and uses
+  a resource-bounded single-table copy, not the report store. These are defence-in-depth controls,
+  not a secure multitenant deployment or a guarantee of immunity to prompt injection.
+* **Metadata-only telemetry by default.** Each recorded `Session.ask` or `Memory.ask` turn appends
+  operational counters/timing to `work/logs/metrics.jsonl`. `vera metrics` aggregates status,
+  checker failures and latency. Full traces (`VERA_CONVERSATION_LOG=full` or custom path) can
+  contain sensitive content, so they are opt-in. `off` disables logging. Synthetic evals still
+  use separate logs; old full conversation log files are not automatically deleted.
 * **Conversational Analyst voice with grouped findings and thread-aware figure checking.**
   Query planning stays deterministic (`temperature = 0`, strict JSON schema), while report
   walkthroughs and conversational follow-ups (*"What do you see on this report?"*,
@@ -181,8 +200,7 @@ cannot emit a plan about a column that is not there.
   conversational analyst voice (`temperature = 0.4`, Markdown rendered safely in the UI).
   Audit findings are grouped by rule so repeated rationales appear once, and `check_figures`
   validates against both the current verified dossier and prior verified turns in the
-  thread — accepting accurate human shorthands (`€289k`, `60%`) while still blocking every
-  invented figure, with one automatic retry before falling back to structured code wording.
+  thread — accepting accurate human shorthands (`€289k`, `60%`) while rejecting figures that do not match the permitted numeric set, with one automatic retry before falling back to structured code wording.
 * **Calendar-anchored schema cards and schema-agnostic few-shot prompts.** `LLMPlanner`
   appends exact ISO calendar bounds (`_calendar_context`) for relative date resolution
   (`this month`, `last month`, `last year`) and pairs strict per-report JSON Schema
@@ -215,23 +233,86 @@ cannot emit a plan about a column that is not there.
   conclusion is validated by `answer.check_figures` against verified step outputs and falls
   back to deterministic code synthesis on mismatch.
 
+* **A header may take two rows; its names are joined.** "Q1" over "Sales" becomes "Q1 Sales".
+  Read as one row, the names repeated, and "total sales" answered with the first quarter
+  alone. The row above or below the header is taken in only on evidence: it tells repeated
+  names apart, or names columns the header leaves blank. The reading says when it did so.
+* **Each table on a sheet is a report of its own.** Mixed tables gave wrong counts with no
+  warning. Refusing them came first; now they are split where a blank band or a new header
+  marks the edge, and each has its own checks. Asked for "the" table of such a sheet, Vera
+  lists them and lets the person choose.
+* **A name two amounts share is asked about.** Picking the first one gives part of a total
+  that looks like the whole. This moves answers from wrong to declined, on purpose.
+* **The checker looks for nonsense as well as mistakes.** A local model filtered to cancelled
+  orders and then divided that count by itself: valid, and always 1. Such plans now go back
+  with the way to repair them. This covers patterns seen or provable from the plan alone; it
+  does not show that a plan answers the question.
+* **Every answer says how the question was read.** The line is built from the plan that ran
+  (`agent/vera/restate.py`), never by the model, so a person can see "number of orders" when
+  they meant units.
+
+* **Two versions are matched by a name, or not at all.** Rows matched by position, or by a key
+  that repeats, give a story that adds up and is false. A key is chosen by the code only
+  when it names every row once in both files and most rows find their partner; otherwise the
+  person is asked. The parts must add up exactly to the change in the total before anything
+  is shown.
+* **"How many gadgets?" is asked back when there are units.** This check is on the plan, so it
+  holds for the rules and the model alike. It costs a question to the person in cases
+  where the count of rows was meant.
+* **A total among the rows is not ranked or added.** Real tables print "England" in the column
+  of its regions. A row that equals the sum of its neighbours is left out of rankings, and out
+  of sums when its parts are all there, with a note naming it. When only its name says it
+  is a total, the person is asked. Asking for that row by name still works.
+* **A file may not ask for more than 25 million cells.** A 1.4 KB workbook with one cell in each
+  far corner asked for 549 GB. Sheets are now measured cell by cell before they are laid out,
+  and one that is too large is refused with its size and the likely cause. A workbook that
+  unpacks to more than 1 GB is refused too; it is counted by unpacking, not by the size it states.
+* **A quote that never closes is an error.** Read as one long field, it made every later row
+  vanish without a word. An inch mark inside a field (`19" screen`) opens nothing.
+* **A report that contradicts itself says so beside every answer,** not only on the page: an
+  answer read by an assistant or a script carries the same warning.
+* **Shares are given only of a whole.** "28% of the total shown" was printed for averages and for
+  the top few of a ranking, where it means nothing.
+* **A valid plan must also be about the question.** The checker proves that a plan can run, not
+  that it answers what was asked. Every quoted phrase, name, code and number in the question must
+  now appear in the plan, its result or the report's title; if not, the planner is told which one
+  is missing, and after the last try the question is declined by that name. The same step refuses
+  a plan with a part its answer never uses, a ranking whose names are amounts, and a winner whose
+  name is blank. Some right answers are lost this way, which is the trade Vera makes.
+* **No matching rows is a decline.** "Nothing matches" after a misread question reads like a
+  finding. Grouped answers without rows now say what was looked for and count as declined.
+* **A figure must stand beside its own name.** `check_figures` asks whether a number exists;
+  `misplaced_figures` asks whose it is. It goes by English word order, so a sentence it
+  cannot follow may be sent back needlessly, which costs a retry and never a wrong figure.
+* **The plan format demands a column for every measure but a count.** On real tables a small
+  model left it out and repeated the mistake after being told. A constraint on the decoder
+  is worth more than a message. A forced choice of column could turn some declined answers
+  into wrong ones, which is why wrong answers on real tables are counted apart.
+* **The connector is a package of its own.** Vera's promise is that nothing leaves the
+  computer; what a tool returns does. Apart, the promise holds for everyone who does not
+  install it. It takes plans and no free text or SQL, returns no rows unless told to, and
+  returns nothing it could not first write to its log.
+* **The connector declines groups that are mostly single rows.** Grouping by depot and day, with
+  every amount added up, is a list of rows by another name. The rule looks at the groups, not
+  the wording, so a table with one row per region and year is declined too unless rows are
+  allowed. On 412 plans for the made-up questions it declined none that ran before.
+* **The real-table benchmark is scored by value, without a judge model.** The dataset's own
+  score uses a hosted model. Ours needs nothing but the files, is the same every time, and
+  is stricter on extra rows. It is not comparable with published scores.
+* **The page says what a check proved, and no more.** Columns that agree with each other do not
+  show that every row was read; only a total printed in the report does. An investigation that
+  had to choose the amount itself says so, because its steps always find something to run.
+
 ## Next steps, in order
 
-1. **Run the GPU ablations and neural-embedding evals.** On a PC with Ollama + GPU: re-run
-   `qwen3.5:4b` with the upgraded calendar/few-shot prompt, measure `--arm plan-no-repair`,
-   `direct-sql`, and `direct-answer` via `vera eval-compare`, run `vera eval-public --planner llm`,
-   and compare `HashEmbedder` against `ollama:nomic-embed-text` (`vera eval-retrieval --embedder ollama`).
-2. **CPU-only 8 GB timings.** Record latency and peak RAM on an 8 GB CPU-only machine
-   alongside DuckDB.
-3. **Complex layouts.** Two-row headers, several tables per sheet, tables with no header,
-   PDF tables.
-4. **Model help in profiling.** Proposed column labels and synonyms, confirmed by a person.
-5. **Native Windows verification.** Exercise `setup.bat`, `run_vera.bat`, and the CI Windows
-   bundle on a Windows PC.
+1. **A larger real-table run on a GPU.** The model sample was taken on a CPU and is small.
+   `vera eval-tables --planner llm` over all questions, and the same for `direct-sql`.
+2. **Questions from people who have not seen Vera.** Three to five people, their own wording.
+3. **More real layouts.** Tables without a header, row headings on several levels, PDF.
+4. **Proposed labels.** A model may suggest what a column is called; a person confirms.
 
-## Windows
+## Windows, macOS, Linux
 
-`setup.bat` builds the core and the page if Rust and Node are present, creates a Python
-environment and installs the agent. `run_vera.bat` starts the page. The CI workflow also
-builds a Windows bundle (the core as `bin/vera-core.exe` and the built page) so that a PC
-needs only Python. None of this has been tried on a Windows PC yet.
+CI builds a folder for Windows and Linux that carries its own Python, unpacks it elsewhere,
+starts it and asks it four questions. The macOS folder gets the same test at release or when the
+workflow is run by hand, because free Macs on GitHub are scarce; it has not run on one yet. A tag puts the folders on a draft release. They are not signed.

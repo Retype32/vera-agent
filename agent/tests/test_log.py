@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from vera.agent import Agent
 from vera.memory import Memory
 from vera.planner.base import Proposal
@@ -13,6 +15,11 @@ from vera.planner.llm import LLMPlanner
 from vera.session import Session
 
 from .conftest import SHOP, write_csv
+
+
+@pytest.fixture(autouse=True)
+def enable_debug_logging(monkeypatch):
+    monkeypatch.setenv("VERA_CONVERSATION_LOG", "full")
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -75,10 +82,10 @@ def test_repair_attempts_raw_and_tokens_logged(work_dir, tmp_path):
                     "action": "plan",
                     "plan": {"steps": [{"id": "ok", "measures": [{"fn": "sum", "col": "sales", "as": "total"}]}]},
                 })
-            self.last_stats = {"model": self.model, "prompt_tokens": 50, "output_tokens": 10, "seconds": 0.1}
-            return "Total sales are 910.75."
+            raise AssertionError("A checked quantitative result must not trigger a third model wording call")
 
-    session = Session(LLMPlanner(FakeLLM(), name="llm:qwen-fake"))
+    model = FakeLLM()
+    session = Session(LLMPlanner(model, name="llm:qwen-fake"))
     report = session.load(write_csv(tmp_path, SHOP))
     answer = session.ask(report.id, "How much in sales?")
     assert answer.status == "answered"
@@ -93,7 +100,8 @@ def test_repair_attempts_raw_and_tokens_logged(work_dir, tmp_path):
     assert entry["attempts"][1]["errors"] == []
     assert entry["prompt_tokens"] == 300
     assert entry["output_tokens"] == 65
-    assert entry["text"] == "Total sales are 910.75."
+    assert entry["text"] == answer.text == "total: 910.75."
+    assert model.calls == 2
 
 
 def test_memory_ask_logs_with_memory_source(work_dir, tmp_path):
@@ -150,3 +158,30 @@ def test_direct_agent_ask_does_not_write_conversation_log(work_dir, session, sho
     answer = agent.ask(shop, "Total sales?")
     assert answer.status == "answered"
     assert not (work_dir / "logs" / "conversations.jsonl").exists()
+
+
+def test_default_metrics_do_not_contain_report_or_question(work_dir, monkeypatch, session, shop):
+    monkeypatch.delenv("VERA_CONVERSATION_LOG", raising=False)
+    answer = session.ask(shop.id, "Total sales?")
+    assert answer.status == "answered"
+    path = work_dir / "logs" / "metrics.jsonl"
+    record, = _read_jsonl(path)
+    assert record["schema"] == "turn-metrics-v1"
+    assert record["status"] == "answered" and record["seconds"] >= 0
+    assert set(record) == {"schema", "timestamp", "source", "status", "seconds", "attempts",
+                           "checker_rejections", "repaired", "truncated", "prompt_tokens", "output_tokens"}
+    assert "910.75" not in path.read_text() and "sales" not in path.read_text()
+    assert not (work_dir / "logs" / "conversations.jsonl").exists()
+
+
+def test_metrics_summary_ignores_debug_and_malformed_records(tmp_path):
+    from vera.log import summarize_metrics
+
+    p = tmp_path / "metrics.jsonl"
+    row = {"schema": "turn-metrics-v1", "status": "answered", "seconds": 0.1,
+           "checker_rejections": 1, "repaired": True}
+    p.write_text(json.dumps(row) + "\n" + json.dumps(row | {"seconds": 0.3}) +
+                 '\n{"question":"private"}\ninvalid\n', encoding="utf-8")
+    result = summarize_metrics(p)
+    assert result == {"turns": 2, "status_counts": {"answered": 2}, "checker_rejections": 2,
+                      "repaired_turns": 2, "median_ms": 200.0, "p95_ms": 300.0, "invalid_records": 2}

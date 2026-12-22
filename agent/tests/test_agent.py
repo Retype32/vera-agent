@@ -87,7 +87,8 @@ def test_nothing_but_a_plan_can_reach_the_database(session, shop):
 
 
 def test_follow_ups_see_the_conversation(session, shop):
-    planner = ScriptedPlanner([Proposal("plan", plan=TOTAL), Proposal("plan", plan=TOTAL)])
+    north = {"steps": [{**TOTAL["steps"][0], "filter": [{"col": "store", "op": "eq", "value": "North"}]}]}
+    planner = ScriptedPlanner([Proposal("plan", plan=TOTAL), Proposal("plan", plan=north)])
     session.agent = Agent(session.store, planner)
     session.ask(shop.id, "total sales?")
     session.ask(shop.id, "and for North?")
@@ -109,3 +110,31 @@ Retail,S4,-10.00
     assert answer.status == "answered"
     assert len(answer.rows) == 1
     assert any("2 other deposits tie at Diff = 50.00 (3 in all)" in note for note in answer.notes)
+
+
+def test_a_report_whose_totals_do_not_add_up_says_so_beside_the_answer(session, tmp_path):
+    rows = "Branch,Declared\nElm,100\nOak,1250\nAsh,300\nTotal,650\n"
+    path = tmp_path / "declared.csv"
+    path.write_text(rows, encoding="utf-8")
+    answer = session.ask(session.load(path).id, "total declared")
+    assert answer.status == "answered"
+    note = next(n for n in answer.notes if "do not add up" in n)
+    assert "rows add up to 1650, the report prints 650" in note
+
+    path.write_text(rows.replace("1250", "250"), encoding="utf-8")
+    sound = session.ask(session.load(path).id, "total declared")
+    assert not any("add up" in n for n in sound.notes)
+
+
+def test_a_model_that_stops_answering_is_said_in_words(session, shop):
+    from vera.llm.ollama import ModelError
+
+    class Gone:
+        name = "llm:gone"
+
+        def propose(self, *args):
+            raise ModelError("no answer from the local model at http://127.0.0.1:11434: connection reset")
+
+    answer = Agent(session.store, Gone()).ask(shop, "total sales?")
+    assert answer.status == "cannot_answer"
+    assert "The local language model did not answer" in answer.text

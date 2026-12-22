@@ -11,7 +11,7 @@ yet; [docs/design.md](docs/design.md) holds the thesis plan and the decisions.
   write a figure.
 - **Local only.** `agent/vera/llm/ollama.py` is the only module that may open a
   connection, and only to loopback. `tests/test_llm.py` enforces it.
-- **Made-up data only.** Never commit a real report, or names, numbers or layouts copied
+- **Made-up data only.** Never commit a real report, a benchmark's tables or questions, or names, numbers or layouts copied
   from one. Test data comes from `vera.synth` or is written by hand in the test.
 - **A wrong answer is worse than a declined one.** When a change trades one for the
   other, say so and measure it with `vera eval`.
@@ -21,11 +21,12 @@ yet; [docs/design.md](docs/design.md) holds the thesis plan and the decisions.
 ```bash
 cd core  && cargo build --release && cargo test && cargo clippy --all-targets
 cd agent && .venv/bin/ruff check . && .venv/bin/pytest -q
+cd connector && ../agent/.venv/bin/pip install -e ".[dev]" && ../agent/.venv/bin/pytest -q
 cd ui    && npm run typecheck && npm test && npm run build
-agent/.venv/bin/vera eval --planner baseline --out docs/eval-baseline.md
+agent/.venv/bin/vera eval --planner baseline --out docs/eval-baseline-strict-v2.md
 ```
 
-All three must pass before a push. Rebuild the core (`cargo build --release`) before
+All four must pass before a push. Rebuild the core (`cargo build --release`) before
 running Python tests after any change under `core/`: Python uses the newest binary in
 `core/target`.
 
@@ -41,10 +42,17 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/profile.py` | roles, relations, checks, remembered corrections |
 | `agent/vera/planner/` | `baseline.py` (rules), `llm.py` (local model), `scripted.py` (tests) |
 | `agent/vera/agent.py` | the loop: propose, check, repair, run, word; managerial questions go to the brief |
+| `agent/vera/restate.py` | the plan that ran, put into words above the answer |
 | `agent/vera/categorize.py` | kind of report, and what each column holds |
 | `agent/vera/insights.py` | the manager's brief: fixed queries worded by code |
 | `agent/vera/memory.py` | reports kept on disk: catalogue, word index, slices |
 | `agent/vera/audit.py` + `sql/rules/` | audit rules that run on roles |
+| `agent/vera/compare.py` | two versions of a report, matched row by row |
+| `agent/vera/counting.py` | "how many": rows, or the things they are about |
+| `agent/vera/coverage.py` | the question's names and numbers must be in the plan |
+| `agent/vera/totals.py` | totals among the rows, kept out of sums and rankings |
+| `connector/` | the tools for an assistant (MCP), a package of its own |
+| `scripts/` | the recorded demo, the folders that run without setup, fetching RealHiTBench |
 | `agent/vera/synth`, `agent/vera/evals` | made-up reports and the measurements |
 | `ui/src` | the page |
 
