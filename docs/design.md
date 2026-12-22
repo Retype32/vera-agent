@@ -113,6 +113,14 @@ cannot emit a plan about a column that is not there.
 * **Decimals travel as text.** Amounts go from DuckDB to the page as decimal strings and
   are formatted without passing through a float.
 
+* **A row's part is a column, and a plan that leaves it out is kept to one part or sent back.**
+  Published tables print one set of row names under several headings. The core gives each row
+  its part as a column (`section`, `subsection`, `part_of`), found by position and by names that
+  come back, and only where that tells the repeated rows apart. A plan that names "Part time"
+  and no part is narrowed by code to the part the question names, or else to the printed whole,
+  and a note says which. Otherwise the person is asked. This declines some sums that were meant
+  ("how many apples?" over two stores): they are given when the question asks for a total.
+
 * **One memory file, no server, no extension.** Reports, catalogue and word index live in
   one DuckDB file. DuckDB's full-text extension would need a download on a machine that may
   be offline, so the index is a plain table of terms scored in SQL (rarer words count for

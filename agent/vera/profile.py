@@ -269,6 +269,9 @@ def build(store: Store, table: str, layout: dict) -> Profile:
             non_null=column["non_null"], distinct=column["distinct"], min=column["min"], max=column["max"],
             samples=column["samples"], label=column["header"] or column["name"],
         )
+        if column.get("source") is None:
+            role = profile.role = "dimension" if role == "measure" else role  # A year over its rows is a name.
+            profile.note = "the part of the table a row stands in; rows of one name differ by it"
         q = quote(column["name"])
         if role == "measure":
             profile.total = plain(store.query(f"SELECT coalesce(sum({q}), 0) FROM {quote(table)}")[1][0][0])

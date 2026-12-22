@@ -43,6 +43,7 @@ from vera.coverage import (
 from vera.engine import PlanRun, run_plan
 from vera.join import join_steps
 from vera.llm.ollama import ModelError
+from vera.parts import one_part
 from vera.planner.base import Planner, Turn
 from vera.report import Report
 from vera.restate import measure_words, plural, restate
@@ -242,8 +243,12 @@ class Agent:
                 named = with_names(question, run.plan, report, self.store)
                 if named is not run.plan:
                     run = run_plan(self.store, report, named)
-            asked, kept_apart, mixed = run.plan, None, None
-            if run.ok:
+            asked, kept_apart, mixed, in_part, proposed = run.plan, None, None, None, run.plan
+            if run.ok and run.plan:
+                asked, in_part, mixed = one_part(question, run.plan, report, self.store)
+                if in_part:
+                    run = run_plan(self.store, report, asked)
+            if run.ok and not mixed:
                 apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
                 if not kept_apart and not mixed:
                     apart, kept_apart = whole_among(self.store, report, run.plan)
@@ -252,7 +257,7 @@ class Agent:
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
-                doubts = self._doubts(question, report, run, " ".join(t.question for t in history or []))
+                doubts = self._doubts(question, report, run, " ".join(t.question for t in history or []), proposed)
                 if not doubts:
                     break
                 attempts[-1].errors = doubts
@@ -283,7 +288,7 @@ class Agent:
             known = report.profile.column(column["name"])
             column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
-        notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
+        notes = [w["message"] for w in run.warnings] + [n for n in (in_part, kept_apart) if n]
         set_apart = wording.compare_two(question, result, measure_words(run.plan or {"steps": []}, report.profile),
                                         report.profile,
                                         frozenset(c["as"] for s in (run.plan or {"steps": []})["steps"]
@@ -423,7 +428,8 @@ class Agent:
             trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
                     "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
 
-    def _doubts(self, question: str, report: Report, run: PlanRun, earlier: str = "") -> list[dict[str, str]]:
+    def _doubts(self, question: str, report: Report, run: PlanRun, earlier: str = "",
+                proposed: dict[str, Any] | None = None) -> list[dict[str, str]]:
         """Why a plan that ran may still answer another question than the one asked."""
         if not run.plan or run.result is None:
             return []
@@ -434,7 +440,7 @@ class Agent:
                       too_fine(question, run.plan, report),
                       not_offered(question, run.plan, report),
                       spread_condition(run.plan, report),
-                      invented(f"{question} {earlier}", run.plan, report),
+                      invented(f"{question} {earlier}", proposed or run.plan, report),
                       over_no_rows(run.plan, report, self.store),
                       left_apart(question, run.plan, report, run.result.rows),
                       overlooked(question, run.plan, report, run.result.rows)):

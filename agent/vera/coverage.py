@@ -416,8 +416,11 @@ def _repeated(conditions: list[dict[str, Any]], report: Report, store: Store) ->
     _, rows = store.query(f"SELECT _row, {chosen} FROM {quote(report.table)} ORDER BY _row")
     at = {name: i + 1 for i, name in enumerate(texts)}
     hits = [i for i, row in enumerate(rows) if all(str(row[at[f["col"]]]) == f["value"] for f in named_by)]
-    if not 2 <= len(hits) <= 20 or len({tuple(rows[i][1:]) for i in hits}) != 1:
+    own = [at[t] for t in texts if t not in report.part_columns()]
+    if not 2 <= len(hits) <= 20 or len({tuple(rows[i][k] for k in own) for i in hits}) != 1:
         return None
+    if len(own) < len(texts) and any(b - a == 1 for a, b in zip(hits, hits[1:], strict=False)):
+        return None  # Under sections, one name twice in a row is a list of events.
     # In a list of sales any row may follow any other. In a table with parts the same names follow.
     label = at[named_by[-1]["col"]]
     for way in (-1, 1):
@@ -428,7 +431,7 @@ def _repeated(conditions: list[dict[str, Any]], report: Report, store: Store) ->
         return None
     where = ", ".join(str(rows[i][0]) for i in hits[:6]) + (", …" if len(hits) > 6 else "")
     return (f"The report has {len(hits)} rows called \"{named_by[-1]['value']}\" (rows {where}), under different parts "
-            "of the table, and nothing in the rows says which is which. Adding them up would mix them. "
+            "of the table, and the question does not say which is meant. Adding them up would mix them. "
             "Which part do you mean?")
 
 

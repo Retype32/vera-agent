@@ -37,6 +37,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `core/src/grid.rs` | file → grid of raw cells (xlsx, xls, ods, csv); the sheets of a workbook |
 | `core/src/values.rs` | numbers and dates written as text |
 | `core/src/layout.rs` | grid → table: header, columns, types, row kinds, totals |
+| `core/src/sections.rs` | which part of a table a row stands in, when its name is repeated |
 | `core/src/plan.rs` | plan types, checker, SQL compiler, JSON Schema |
 | `core/src/solve.rs` | rows that add up to a figure |
 | `agent/vera/profile.py` | roles, relations, checks, remembered corrections |
@@ -52,6 +53,7 @@ running Python tests after any change under `core/`: Python uses the newest bina
 | `agent/vera/links.py` | where the question's names are in the report, found before planning |
 | `agent/vera/join.py` | figures worked out in separate steps, written as one step |
 | `agent/vera/coverage.py` | the question's names and numbers must be in the plan |
+| `agent/vera/parts.py` | a repeated row name kept to one part of the table, or asked about |
 | `agent/vera/totals.py` | totals among the rows, kept out of sums and rankings |
 | `connector/` | the tools for an assistant (MCP), a package of its own |
 | `scripts/` | the recorded demo, the folders that run without setup, fetching RealHiTBench |

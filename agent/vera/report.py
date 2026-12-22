@@ -37,6 +37,11 @@ class Report:
             columns.append(entry)
         return {"table": self.table, "columns": columns}
 
+    def part_columns(self) -> list[str]:
+        """The columns that say which part of the table a row stands in, made from lines of the sheet."""
+        made = {c["name"] for c in self.layout["columns"] if c.get("source") is None}
+        return [c.name for c in self.profile.columns if c.name in made]
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
