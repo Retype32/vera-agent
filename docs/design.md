@@ -303,6 +303,47 @@ cannot emit a plan about a column that is not there.
   show that every row was read; only a total printed in the report does. An investigation that
   had to choose the amount itself says so, because its steps always find something to run.
 
+* **The question's names are looked up before the model plans.** On real tables the commonest
+  cause of a decline was that the model never saw the name: the card lists a few values per
+  column, and long headings are shortened. `links.py` searches every text value and heading for
+  the names in the question and hands the model what it found. It is a hint, not an instruction,
+  and the plan is checked as before. When every name was found and the model still declines, it
+  is asked once more.
+* **A dash is not a zero, and not a word either.** "-", "..", "n/a" or "[no data]" in a column of
+  figures used to turn the whole column into text. They are read as blanks, and the report says
+  how many there were.
+* **Rows with one name under different parts of a table are not added up.** A plan that names
+  only "Median" on a sheet with twelve of them is asked back, because nothing in it says which.
+  The same goes for headings: "decisions" under "Low", "Medium" and "High" are three columns, and
+  the question has to choose. Offered 71 logged plans whose grade was known, the checks written this
+  round stopped 12 of 32 wrong answers and none of 39 right ones. They were written on those questions.
+* **A printed total stands for its groups.** When a sum would mix a row called TOTAL with the rows
+  it adds up, the figure is read from that row and the answer says so. An average is still asked back.
+* **Half an answer is sent back.** Two figures where a sum, a difference or a ratio was asked for,
+  a total where an average was asked for, a count of rows where the report prints the number: each
+  has its own message to the model. "Which is higher?" is finished by code from the two figures,
+  in the report's own names.
+* **Figures from separate steps are joined by code.** A step reads one table, so a model that
+  works out two figures in two steps cannot subtract them in a third. On real tables this was the
+  commonest decline left after the name lookup. `join.py` writes the same figures as one step,
+  each with its own filter, and the checker sees the result like any other plan.
+* **A year printed once heads the rows under it.** Years in the first column are filled down like
+  names, and only there, because in another column a number like 2000 may be an amount. The layout
+  is measured as `year_blocks`.
+* **The whole is also looked for among the rows a question picks out.** A table may list its years
+  first and every quarter after them. The year is then nowhere near its parts. When one of at least
+  four chosen rows is exactly the sum of the others, and has a blank where they have a name or
+  is 1,000 or more, it is read alone or left out of its group, and the answer says which row.
+* **A condition must come from the question.** The same goes for a limit on an amount. A small model that cannot find a name sometimes takes a
+  neighbour that is there. Where no word of a filtered name is in the question or in the
+  conversation before it, the plan is sent back. Synonyms the check does not know cost a retry and
+  sometimes an answer.
+* **What cannot be worked out is declined, not replaced.** A sum over no rows is not 0. A limit set
+  on many columns at once does not count columns. A standard deviation is not an average. When
+  several columns share one heading, Vera asks which.
+* **Long column names cannot be misspelled.** The schema that limits what the model may write now
+  lists the report's columns, and a condition other than "is empty" must have a value.
+
 ## Next steps, in order
 
 1. **A larger real-table run on a GPU.** The model sample was taken on a CPU and is small.

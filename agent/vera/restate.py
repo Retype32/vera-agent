@@ -133,3 +133,12 @@ def restate(plan: dict[str, Any], profile: Profile) -> str:
         at = steps[at].get("from") or ""
     words = _Words(profile)
     return "; then ".join(words.step(s) for s in chain)
+
+
+def measure_words(plan: dict[str, Any], profile: Profile) -> dict[str, str]:
+    """Each figure of the answer in words, by the name the plan gave it. The plan's own names are
+    a model's, so they are not used where one figure is set against another."""
+    words = _Words(profile)
+    for step in plan["steps"]:
+        words.step(step)
+    return words.made

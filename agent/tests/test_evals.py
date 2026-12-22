@@ -164,7 +164,9 @@ def test_cli_eval_llm_writes_valid_jsonl_against_stubbed_server(tmp_path, monkey
                 "raw", "plan", "seconds", "prompt_tokens", "output_tokens", "load_seconds", "eval_seconds"}
     assert all(required <= set(row) for row in lines)
     assert all(row["seed"] == 7 and row["family"] == HELD_OUT_FAMILY and row["held_out"] is True for row in lines)
-    assert all(row["prompt_tokens"] == 400 and row["output_tokens"] == 30 for row in lines)
+    # A question may take more than one call: the tokens of each are added.
+    assert all(row["prompt_tokens"] == 400 * row["attempts"] and row["output_tokens"] == 30 * row["attempts"]
+               for row in lines)
     assert all(row["model_manifest"]["digest"] == "stub-digest" for row in lines)
     assert lines[0]["detail"] == "right"
     assert lines[1]["detail"] == "invalid" and lines[1]["raw"] == "not valid json"
@@ -289,7 +291,7 @@ def test_matrix_runs_same_suite_for_each_arm(tmp_path, monkeypatch):
 def test_the_evaluation_reports_the_harder_layouts():
     text = run_eval(BaselinePlanner(), per_family=1, families=["sales"])
     assert "## Harder layouts" in text
-    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("greek", 2)):
+    for variant, questions in (("two_row", 3), ("three_row", 3), ("years", 3), ("year_blocks", 2), ("greek", 2)):
         assert f"| {variant} | 1 | 1 | {questions} | 0 | 0 |" in text
     for variant in ("stacked", "beside"):
         assert f"| {variant} | 1 | 1 |" in text

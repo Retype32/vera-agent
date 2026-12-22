@@ -258,11 +258,24 @@ pub fn format_number(value: f64) -> String {
     }
 }
 
-/// Text for showing any raw cell (headers, labels, samples).
+/// Is this text a way to print "no figure here"? Published tables fill such cells with a dash,
+/// two dots or a note. In a column of figures they are blanks, not words.
+pub fn is_no_figure(s: &str) -> bool {
+    let t = s.trim().trim_matches(['[', ']', '(', ')']).trim().to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "-" | "--" | "~" | "–" | "—" | "−" | "." | ".." | "..." | "…" | ":" | "*" | "**" | "n/a" | "na" | "n.a." | "n.a"
+            | "#n/a" | "nd" | "n.d." | "nr" | "x" | "z" | "null" | "none" | "no data" | "not available"
+            | "not applicable" | "not reported" | "missing" | "suppressed"
+    )
+}
+
+/// Text for showing any raw cell (headers, labels, samples). A line break inside a cell is
+/// how it was made to fit, so it reads as a space.
 pub fn cell_text(cell: &Cell) -> String {
     match cell {
         Cell::Empty => String::new(),
-        Cell::Text(s) => s.clone(),
+        Cell::Text(s) => s.split_whitespace().collect::<Vec<_>>().join(" "),
         Cell::Num(v) => format_number(*v),
         Cell::Date(d) => d.format("%Y-%m-%d").to_string(),
         Cell::DateTime(d) => d.format("%Y-%m-%d %H:%M:%S").to_string(),

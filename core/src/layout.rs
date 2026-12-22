@@ -16,7 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::grid::{Cell, Grid, Merge};
-use crate::values::{cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
+use crate::values::{is_no_figure, cell_text, day_first_hint, format_number, read_cell, resolve_date, Reading};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Source {
@@ -154,6 +154,15 @@ fn kind_of(cell: &Cell) -> Option<Kind> {
 
 fn filled(row: &[Cell]) -> Vec<usize> {
     row.iter().enumerate().filter(|(_, c)| !c.is_empty()).map(|(i, _)| i).collect()
+}
+
+/// A whole number that reads as a year.
+fn is_year(cell: &Cell) -> bool {
+    match cell {
+        Cell::Num(n) => n.fract() == 0.0 && (1900.0..=2100.0).contains(n),
+        Cell::Text(t) => t.len() == 4 && t.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y)),
+        _ => false,
+    }
 }
 
 /// Text that is an amount with something added to it: "0.876***", "163 33", "61.2 (n=90)".
@@ -867,7 +876,9 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
     let mut fill_down = vec![false; ncols];
     for m in grid.merges.iter().filter(|m| m.bottom > m.top) {
         let label = &grid.rows[m.top][m.left];
-        if !matches!(kind_of(label), Some(Kind::Text | Kind::Date)) || is_placeholder(label) || m.top <= header.bottom {
+        let year = is_year(label) && source_cols.first() == Some(&m.left);
+        let names = year || matches!(kind_of(label), Some(Kind::Text | Kind::Date));
+        if !names || is_placeholder(label) || m.top <= header.bottom {
             continue;
         }
         let Some(k) = source_cols.iter().position(|&c| c == m.left) else { continue };
@@ -894,7 +905,10 @@ fn read_one(grid: &Grid, file_name: &str) -> Result<Table, Stop> {
         if non_empty == 0 || nulls * 100 < column.len() * 15 || column[0].is_empty() {
             continue;
         }
-        if !column.iter().all(|c| c.is_empty() || matches!(c, Cell::Text(_))) {
+        // Years head the rows under them as names do: 2025, then its quarters. Only in the
+        // first column, where they are not amounts.
+        let years = k == 0 && column.iter().all(|c| c.is_empty() || is_year(c));
+        if !years && !column.iter().all(|c| c.is_empty() || matches!(c, Cell::Text(_))) {
             continue;
         }
         let values: HashSet<String> = column.iter().filter_map(|c| c.as_text().map(str::to_lowercase)).collect();
@@ -1091,6 +1105,8 @@ fn type_column(
     let nums = count(&|r| matches!(r, Reading::Num { .. }));
     let dates = count(&|r| matches!(r, Reading::Date(_) | Reading::DateTime(_) | Reading::AmbiguousDate { .. }));
     let bools = count(&|r| matches!(r, Reading::Bool(_)));
+    let no_figure = |i: usize| matches!(&readings[i], Reading::Text(t) if is_no_figure(t));
+    let marked: Vec<usize> = (0..readings.len()).filter(|&i| no_figure(i)).collect();
     let allowed_bad = n / 20;
 
     // Day/month order for dates written as text: any cell that settles it, settles it.
@@ -1109,14 +1125,14 @@ fn type_column(
 
     let kind = if n == 0 {
         "text"
-    } else if dates + allowed_bad >= n && dates > 0 {
+    } else if dates + marked.len() + allowed_bad >= n && dates > 0 {
         let timed = readings.iter().any(|r| match r {
             Reading::DateTime(_) => true,
             Reading::AmbiguousDate { time: Some(t), .. } => *t != chrono::NaiveTime::MIN,
             _ => false,
         });
         if timed { "datetime" } else { "date" }
-    } else if nums + allowed_bad >= n && nums > 0 {
+    } else if nums + marked.len() + allowed_bad >= n && nums > 0 {
         let integral = readings.iter().all(|r| !matches!(r, Reading::Num { integral: false, .. }));
         if integral { "int" } else { "decimal" }
     } else if bools + allowed_bad >= n && bools > 0 {
@@ -1159,10 +1175,24 @@ fn type_column(
             }
             _ => None,
         };
-        if value.is_none() && *reading != Reading::Empty {
+        if value.is_none() && *reading != Reading::Empty && !no_figure(i) {
             bad.push(file_rows[i]);
         }
         out.push(value);
+    }
+    if kind != "text" && !marked.is_empty() {
+        let mut signs: Vec<String> = Vec::new();
+        for &i in &marked {
+            let sign = format!("\"{}\"", cell_text(&cells[i]));
+            if !signs.contains(&sign) && signs.len() < 3 {
+                signs.push(sign);
+            }
+        }
+        warnings.push(format!(
+            "{} cell(s) in '{header}' say {} and were read as blank, not as zero.",
+            marked.len(),
+            signs.join(" or ")
+        ));
     }
     if !bad.is_empty() {
         let shown: Vec<String> = bad.iter().take(3).map(|r| r.to_string()).collect();
@@ -1196,11 +1226,16 @@ fn type_column(
     } else {
         (None, None)
     };
-    // Large whole numbers that hardly repeat name things; nobody adds them up.
+    // Large whole numbers that hardly repeat name things; nobody adds them up. Reference
+    // numbers are all equally long, and few of them are round, which tells them from the
+    // counts of people or homes in a published table.
+    let digits = |v: &String| v.trim_start_matches('-').len();
+    let round = present.iter().filter(|v| v.ends_with('0')).count();
     let id_like = kind == "int"
         && present.len() >= 3
         && distinct.len() * 10 >= present.len() * 9
-        && present.iter().all(|v| v.trim_start_matches('-').len() >= 5);
+        && present.iter().all(|v| digits(v) >= 5 && digits(v) == digits(present[0]))
+        && round * 3 <= present.len();
 
     (
         Column {
@@ -1216,7 +1251,7 @@ fn type_column(
             fill_down: false,
             id_like,
             day_first,
-            bad_cells: bad.len(),
+            bad_cells: bad.len() + if kind == "text" { 0 } else { marked.len() },
         },
         out,
     )
@@ -1232,6 +1267,35 @@ mod tests {
 
     fn column<'a>(t: &'a Table, name: &str) -> &'a Column {
         t.layout.columns.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no column {name}"))
+    }
+
+    #[test]
+    fn a_dash_or_a_note_in_a_column_of_figures_is_a_blank() {
+        let t = table("Year,Flats,Houses\n2005,[no data],30\n2006,–,35\n2007,12,40\n2008,15,41\n");
+        assert_eq!(column(&t, "flats").kind, "int");
+        assert_eq!(column(&t, "flats").non_null, 2);
+        let said = t.layout.warnings.join(" ");
+        assert!(said.contains("\"[no data]\" or \"–\"") && said.contains("not as zero"), "{said}");
+    }
+
+    #[test]
+    fn a_word_among_figures_is_still_a_word() {
+        let t = table("Item,Code\nA,12\nB,x\nC,red\nD,blue\n");
+        assert_eq!(column(&t, "code").kind, "text");
+        assert_eq!(column(&t, "code").non_null, 4, "nothing is dropped from a column of words");
+    }
+
+    #[test]
+    fn a_line_break_inside_a_name_reads_as_a_space() {
+        let t = table("Trade,Staff\n\"Joinery, roofs\nand floors\",5\nFarming,7\nFishing,9\n");
+        assert_eq!(t.rows[0].1[0].as_deref(), Some("Joinery, roofs and floors"));
+    }
+
+    #[test]
+    fn large_counts_are_not_reference_numbers() {
+        let t = table("Year,Homes,Ref\n2005,512300,100241\n2006,533870,100242\n2007,547900,100243\n2008,561450,100244\n");
+        assert!(!column(&t, "homes").id_like);
+        assert!(column(&t, "ref").id_like);
     }
 
     #[test]

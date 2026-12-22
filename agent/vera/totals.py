@@ -147,6 +147,7 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
     ranked = any(s.get("limit") and s.get("order_by") for s in steps)
     changed = deepcopy(plan)
     left_out: dict[int, InnerTotal] = {}
+    read_from: list[InnerTotal] = []
     for at, step in enumerate(steps):
         measures = [m for m in step.get("measures") or [] if m["fn"] != "min" and not m.get("filter")]
         if step.get("from") or not (measures or (ranked and not step.get("measures"))):
@@ -163,6 +164,14 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
             if not inside:
                 continue
             unsure = [t for t in inside if not t.parts or t.several or not set(t.parts) <= set(chosen)]
+            if unsure and not step.get("group_by") and all(m["fn"] == "sum" for m in measures) \
+                    and not any(t.parts for t in unsure):
+                # "Total", "Men" and "Women" each give the figure, and the question names none of
+                # them: the total is the whole that was asked for.
+                changed["steps"][at]["filter"] = [*(step.get("filter") or []),
+                                                  {"col": "_row", "op": "in", "value": sorted(t.row for t in unsure)}]
+                read_from += unsure
+                continue
             if unsure and any(m["fn"] != "max" for m in measures):
                 return plan, None, _ask(unsure)
         if len(inside) > MAX_LEFT_OUT:
@@ -170,9 +179,63 @@ def keep_apart(store: Store, report: Report, totals: list[InnerTotal],
         left_out |= {t.row: t for t in inside}
         changed["steps"][at]["filter"] = [*(step.get("filter") or []),
                                           *({"col": "_row", "op": "ne", "value": t.row} for t in inside)]
-    if not left_out:
-        return plan, None, None
-    return changed, f"Left out, because they are totals of other rows: {_list(list(left_out.values()))}.", None
+    notes = []
+    if read_from:
+        notes.append(f"Read from the total the report prints: {_list(read_from)}. The other rows are parts of it.")
+    if left_out:
+        notes.append(f"Left out, because they are totals of other rows: {_list(list(left_out.values()))}.")
+    return (changed, " ".join(notes), None) if notes else (plan, None, None)
+
+
+def whole_among(store: Store, report: Report, plan: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """`plan` without the row that is the sum of all the others it adds up, and a note saying so.
+
+    A table may list its years first and all the quarters after them. The year is then nowhere near
+    its parts, and only the rows a question picks out show that one of them is the whole.
+    """
+    changed = deepcopy(plan)
+    notes = []
+    for at, step in enumerate(plan.get("steps") or []):
+        measures = step.get("measures") or []
+        columns = list(dict.fromkeys(m["col"] for m in measures if m["fn"] == "sum" and not m.get("filter")))
+        if step.get("from") or not columns or len(columns) != len(measures):
+            continue
+        chosen = _selected(store, report, step)
+        if not 4 <= len(chosen) <= MAX_ROWS:
+            continue
+        labels = [c.name for c in report.profile.columns if c.role != "measure"]
+        _, rows = store.query(f"SELECT _row, {', '.join(map(quote, [*columns, *labels]))} FROM {quote(report.table)}")
+        groups: dict[tuple, list[tuple]] = {}
+        for row in rows:
+            if row[0] in chosen:
+                groups.setdefault(chosen[row[0]], []).append(row)
+        wholes = [w for members in groups.values() if (w := _whole(members, len(columns))) is not None]
+        if not wholes or len(wholes) > MAX_LEFT_OUT:
+            continue
+        single = not step.get("group_by")
+        condition = [{"col": "_row", "op": "eq", "value": wholes[0]}] if single else \
+            [{"col": "_row", "op": "ne", "value": w} for w in wholes]
+        changed["steps"][at]["filter"] = [*(step.get("filter") or []), *condition]
+        listed = ", ".join(map(str, wholes[:5])) + (", …" if len(wholes) > 5 else "")
+        notes.append(f"Read from row {listed}, which is the sum of the other rows that fit." if single
+                     else f"Left out, because each is the sum of the other rows of its group: row {listed}.")
+    return (changed, " ".join(notes)) if notes else (plan, None)
+
+
+def _whole(rows: list[tuple], amounts: int) -> int | None:
+    """The one row that equals the sum of the rest in every amount, when it also looks unlike them."""
+    if len(rows) < 4:
+        return None
+    cells = [[Decimal(str(plain(v))) if v is not None else Decimal(0) for v in row[1:1 + amounts]] for row in rows]
+    sums = [sum(column) for column in zip(*cells, strict=True)]
+    found = [i for i, line in enumerate(cells)
+             if all(v * 2 == total and v >= SMALL for v, total in zip(line, sums, strict=True))]
+    if len(found) != 1:
+        return None
+    labels = [[v in (None, "") for v in row[1 + amounts:]] for row in rows]
+    blank = any(labels[found[0]][k] and not any(other[k] for i, other in enumerate(labels) if i != found[0])
+                for k in range(len(labels[0])))
+    return rows[found[0]][0] if blank or cells[found[0]][0] >= 1000 else None
 
 
 def _selected(store: Store, report: Report, step: dict[str, Any]) -> dict[int, tuple]:

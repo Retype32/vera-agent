@@ -79,10 +79,19 @@ def _matches(cell: Any, wanted: str) -> bool:
     return any(abs(found * s - value) <= close for s in scales)
 
 
+def _name(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", text.casefold()))
+
+
 def grade(gold: str, answer: Answer) -> str:
     if answer.status != "answered":
         return "declined"
     parts = expected_parts(gold)
+    if len(answer.compared) == 2 and len(parts) == 1 \
+            and (_number(gold) is None or re.fullmatch(r"(?:19|20)\d\d", gold.strip())):
+        # "Which is higher?": the answer names the winner, and only the winner may bear the name.
+        wanted, (winner, loser) = _name(gold), map(_name, answer.compared)
+        return "right" if wanted <= winner and not wanted <= loser else "wrong"
     cells = [c for row in answer.rows for c in row]
     found = all(any(_matches(c, p) for c in cells) for p in parts)
     return "right" if parts and found and not answer.truncated and len(answer.rows) <= max(1, len(parts)) else "wrong"

@@ -86,32 +86,48 @@ report's own column names and little else, so on questions like these they stay 
 | Plans, with inner totals kept apart | 10 | 9 | 20 | 1 |
 | Plans, also checked against the question | 10 | 6 | 23 | 1 |
 | The same model writing SQL freely | 6 | 6 | 27 | 1 |
+| *Seed 41: not looked at until the next round of fixes was final* | | | | |
+| Plans | 17 | 8 | 14 | 1 |
+| The same model writing SQL freely | 9 | 7 | 23 | 1 |
+| *Seed 59: new questions, after one more round of fixes* | | | | |
+| Plans | 11 | 11 | 17 | 1 |
+| The same model writing SQL freely | 6 | 8 | 25 | 1 |
+| *Seed 67: new questions, after a second round* | | | | |
+| Plans | 10 | 18 | 13 | 0 |
+| The same model writing SQL freely | 6 | 9 | 26 | 0 |
 
 What this says:
 
-- **It is not good enough on such tables.** On the fresh questions the final version is right on 10 of 40 and wrong on
-  6. With 40 questions the true share of wrong answers can be anywhere from 7% to 29%.
-- **A valid plan is not a right answer.** On seed 11, checked plans were wrong 19 times and unchecked SQL 8 times. The
-  checker proves that a plan can run. It did not ask whether the plan is about the question, and a small model
-  that cannot find a name tends to plan without it.
-- **Two checks came out of that.** Totals printed among their own parts are kept out of rankings and sums, and a plan
-  that leaves out a name or number from the question is sent back, then declined. On the fresh questions the second
-  one took wrong answers from 9 to 6 and cost no right answer. It did cost the rules one of their six.
-- **Against free SQL there is no proven gain yet.** On the fresh questions both were wrong 6 times, and plans were right
-  10 times to 6. Over both sets of 40, plans gave 19 right and 18 wrong, free SQL 15 and 14. These samples are too
-  small to separate the two. What plans do give is a reading of the question that a person can check.
-- **What is still wrong,** read by hand on the fresh questions: rows added up that are parts of each other (twice),
-  counting rows where a printed number was asked for, a heading repeated in the data and read as a row, only one of
-  several small tables on a sheet meant, and an empty figure given as an answer (declined since). On seed 11 some
-  answers held the right figures without the last step, such as both values but not which is higher; they are scored
-  as wrong.
+- **More right answers than free SQL, and more wrong ones.** Over the last three fresh sets, 121 questions, Vera is
+  right on 38 and wrong on 37; free SQL is right on 21 and wrong on 24. Vera was right on every question SQL got
+  right, and on 17 more. It also answers more often, and half of what it answers here is wrong.
+- **The first of those sets flattered Vera.** Seed 41 gave 17 right and 8 wrong. The next two, asked after two more
+  rounds of fixes meant to cut wrong answers, gave 11 and 11, then 10 and 18. Fixes that stopped 21 of 51 logged wrong
+  answers did not lower the number on new questions. The sets differ, so this does not show that they made it worse.
+- **Some of the wrong ones are a matter of sign.** On seed 67, four have the expected size with a minus in front, such as
+  a fall given as a negative number. The scoring has not been changed for that.
+- **The gain is the whole of Vera, not the plan language alone.** Both sides get the same reading of the table. Free
+  SQL then has one try. Vera looks up the question's names first and may correct its plan twice.
+- **What moved it.** Declines were sorted by cause. The commonest was that the model had not been shown the name it was
+  asked about, so the names are now looked up first. The next was two correct figures in two steps that could not be
+  combined, so code now joins them. A dash in a column of figures no longer turns it into text.
+- **A valid plan is not a right answer.** In the first measurement checked plans were wrong 19 times and unchecked SQL 8
+  times. The checker proves that a plan can run, not that it is about the question. Most checks added since ask
+  the second thing: is every name used, is an average an average, is a month a month.
+- **What was wrong on seed 41:** five of the eight are counts with a limit ("more than so
+  much") that differ from the expected number; one compares two totals that both came out as 0; one average differs; and
+  one differs only in rounding. Sets 41 and 59 were used for the fixes that came after them.
 
 How the "after" rows were made: the plan logged before was offered first, and the model was asked again only when a new
 check sent it back. The seed 23 rows were measured on commits `8fee374` and `f53d8bb`. The free SQL arm on seed 11 was
 stopped by a lack of memory after 34 questions and finished with the other 6 in a second run.
+The seed 41 rows were measured on commit `fca2f95`. 44 questions were drawn and the 4 that were also in seeds 7, 11 or 23
+left out. Seed 59 was measured on `4984cf6` (46 drawn, 6 left out) and seed 67 on `7462e14` (46 drawn, 5 left out), in the
+same way. The scoring counts Vera's own sentence "X is higher than Y" as an answer to "which is higher?", which free
+SQL has no way to give; on the seed 41 questions it decided no result.
 
 ```bash
 scripts/fetch-realhitbench.sh DIR
 vera eval-tables --dir DIR --planner baseline
-vera eval-tables --dir DIR --planner llm --model qwen3.5:4b --sample 40 --seed 23 --arm plan        # or direct-sql
+vera eval-tables --dir DIR --planner llm --model qwen3.5:4b --sample 44 --seed 41 --arm plan        # or direct-sql
 ```

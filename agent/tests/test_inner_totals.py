@@ -67,12 +67,19 @@ def test_asking_for_the_total_row_itself_works(ask):
     assert ask(REGIONS, "Visits in Midland?", filter=named, measures=_of("sum", "visits")).rows == [[425]]
 
 
-def test_a_named_total_with_other_groups_is_asked_about(ask):
+def test_a_named_total_stands_for_its_groups(ask):
     working = [{"col": "kind", "op": "eq", "value": "Working"}]
     answer = ask(PEOPLE, "How many persons work?", filter=working, measures=_of("sum", "persons"))
-    assert answer.status == "clarify" and "Total" in answer.text and not answer.rows
+    assert answer.rows == [[900]]
+    assert any("Total (row 3)" in note for note in answer.notes)
     only = [*working, {"col": "section", "op": "eq", "value": "Total"}]
-    assert ask(PEOPLE, "x", filter=only, measures=_of("sum", "persons")).rows == [[900]]
+    assert ask(PEOPLE, "How many persons work in total?", filter=only, measures=_of("sum", "persons")).rows == [[900]]
+
+
+def test_an_average_over_a_named_total_and_its_groups_is_asked_about(ask):
+    working = [{"col": "kind", "op": "eq", "value": "Working"}]
+    answer = ask(PEOPLE, "Average of persons that work?", filter=working, measures=_of("avg", "persons"))
+    assert answer.status == "clarify" and "Total" in answer.text and not answer.rows
 
 
 def test_no_total_is_seen_in_ordinary_rows(tmp_path):
@@ -88,5 +95,24 @@ def test_no_total_is_seen_in_ordinary_rows(tmp_path):
 
 def test_a_group_of_no_rows_is_no_answer(ask):
     none = [{"col": "visits", "op": "gt", "value": 9999}]
-    answer = ask(REGIONS, "Which region?", filter=none, group_by=["region"], measures=_of("sum", "visits"))
+    answer = ask(REGIONS, "Which region had over 9999 visits?", filter=none, group_by=["region"],
+                 measures=_of("sum", "visits"))
     assert answer.status == "cannot_answer" and "No row" in answer.text
+
+
+YEARLY = "Year,Quarter,Claims\n2021,,100\n2022,,90\n2021,Q1,40\n2021,Q2,35\n2021,Q3,15\n2021,Q4,10\n2022,Q1,20\n" \
+         "2022,Q2,30\n2022,Q3,25\n2022,Q4,15\n"
+
+
+def test_a_yearly_row_far_from_its_quarters_is_not_added_to_them(ask):
+    answer = ask(YEARLY, "Total claims in 2021?", filter=[{"col": "year", "op": "eq", "value": 2021}],
+                 measures=_of("sum", "claims"))
+    assert answer.rows == [[100]]
+    assert any("row 2" in note for note in answer.notes)
+
+
+def test_rows_that_only_happen_to_be_close_are_all_added(ask):
+    text = YEARLY.replace("2021,,100", "2021,,101")
+    answer = ask(text, "Total claims in 2021?", filter=[{"col": "year", "op": "eq", "value": 2021}],
+                 measures=_of("sum", "claims"))
+    assert answer.rows == [[201]]

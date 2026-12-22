@@ -10,6 +10,7 @@ from pathlib import Path
 
 from vera import log as conversation_log
 from vera.agent import Agent, Answer
+from vera.links import Link
 from vera.llm.ollama import ModelError, Ollama
 from vera.planner.base import Planner, Proposal, Turn
 from vera.planner.baseline import BaselinePlanner
@@ -39,19 +40,27 @@ class FallbackPlanner:
         self.chat = getattr(fallback, "chat", None)
         self._active: Planner = primary
 
+    #: Only the model is told where names stand; the rules look for themselves.
+    takes_links = True
+
     def propose(self, question: str, report: Report, history: list[Turn] | None = None,
-                feedback: list[dict[str, str]] | None = None) -> Proposal:
+                feedback: list[dict[str, str]] | None = None, links: list[Link] | None = None) -> Proposal:
+        def ask(planner: Planner, turns: list[Turn] | None, problems: list[dict[str, str]] | None) -> Proposal:
+            if links and getattr(planner, "takes_links", False):
+                return planner.propose(question, report, turns, problems, links)
+            return planner.propose(question, report, turns, problems)
+
         if feedback is not None:
-            return self._active.propose(question, report, history, feedback)
+            return ask(self._active, history, feedback)
         if history and _FOLLOWUP.search(question):
             self._active = self.fallback
-            return self.fallback.propose(question, report, history, None)
-        proposal = self.primary.propose(question, report, history, None)
+            return ask(self.fallback, history, None)
+        proposal = ask(self.primary, history, None)
         if proposal.action != "cannot_answer":
             self._active = self.primary
             return proposal
         self._active = self.fallback
-        return self.fallback.propose(question, report, history, None)
+        return ask(self.fallback, history, None)
 
 
 def choose_planner(kind: str | None = None, model: str | None = None) -> Planner:
