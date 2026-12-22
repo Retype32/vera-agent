@@ -3,7 +3,8 @@
 //! Nothing is interpreted here: a cell is what the file says it is. Text that looks
 //! like a number or a date is recognised later, column by column, in `layout`.
 
-use std::io::{Read, Seek};
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, Write};
 use std::path::Path;
 
 use calamine::{open_workbook_auto, Data, DataRef, Reader, Sheets, XlsxError};
@@ -35,6 +36,56 @@ impl Cell {
 /// The most cells a grid may lay out, blanks included. A file of a few kilobytes can place
 /// one cell in each far corner of a sheet and so ask for hundreds of gigabytes.
 const MAX_CELLS: usize = 25_000_000;
+
+/// The most bytes a workbook may unpack to. xlsx, xlsb and ods files are zip archives, and a
+/// crafted one of 3 MB unpacks to 3 GB. Real workbooks grow about tenfold.
+const MAX_UNPACKED: u64 = 1_000_000_000;
+
+/// Refuse an archive that unpacks to more than `limit` bytes. It is unpacked and counted, part
+/// by part and without keeping any of it, because the size an archive states can be made up.
+fn unpacks_within(path: &Path, limit: u64) -> Result<(), String> {
+    let file = File::open(path).map_err(|e| format!("cannot read file: {e}"))?;
+    // An old xls file is no archive; a damaged one gets its error from the workbook reader.
+    let Ok(mut archive) = zip::ZipArchive::new(BufReader::new(file)) else {
+        return Ok(());
+    };
+    let mut total = 0;
+    for i in 0..archive.len() {
+        let Ok(part) = archive.by_index(i) else { continue };
+        // A part that breaks off is counted as far as it goes.
+        let mut counted = Counted(0);
+        let _ = std::io::copy(&mut part.take(limit - total + 1), &mut counted);
+        total += counted.0;
+        if total > limit {
+            return Err(format!(
+                "the workbook unpacks to more than {} MB, more than Vera reads. If it is a real report, \
+                 save the sheet you need as CSV",
+                grouped((limit / 1_000_000) as usize)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Counts the bytes written to it and forgets them.
+struct Counted(u64);
+
+impl Write for Counted {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every workbook is opened here, after its size has been checked.
+fn open_workbook(path: &Path) -> Result<Sheets<BufReader<File>>, String> {
+    unpacks_within(path, MAX_UNPACKED)?;
+    open_workbook_auto(path).map_err(|e| format!("cannot open workbook: {e}"))
+}
 
 /// Refuse a grid too large to lay out, before any memory is asked for.
 fn fits(rows: usize, cols: usize, what: &str) -> Result<(), String> {
@@ -140,7 +191,7 @@ pub fn sheets(path: &Path) -> Result<Vec<SheetInfo>, String> {
         let filled = grid.rows.iter().flatten().filter(|c| !c.is_empty()).count();
         return Ok(vec![SheetInfo { name: None, filled }]);
     }
-    let mut book = open_workbook_auto(path).map_err(|e| format!("cannot open workbook: {e}"))?;
+    let mut book = open_workbook(path)?;
     let names = book.sheet_names().to_vec();
     Ok(names
         .into_iter()
@@ -215,7 +266,7 @@ impl Grid {
     }
 
     fn read_workbook(path: &Path, sheet: Option<&str>, ext: &str) -> Result<Grid, String> {
-        let mut book = open_workbook_auto(path).map_err(|e| format!("cannot open workbook: {e}"))?;
+        let mut book = open_workbook(path)?;
         let names = book.sheet_names().to_vec();
         if names.is_empty() {
             return Err("the workbook has no sheets".into());
@@ -584,5 +635,31 @@ mod tests {
         let refused = Grid::read(&path, Some("nosheet")).unwrap_err();
         std::fs::remove_file(&path).ok();
         assert!(refused.contains("nosheet"), "{refused}");
+    }
+
+    #[test]
+    fn a_workbook_that_unpacks_to_far_more_than_it_weighs_is_refused() {
+        let path = std::env::temp_dir().join(format!("vera-bomb-{}.xlsx", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for part in ["one.xml", "two.xml"] {
+            zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(&vec![b' '; 700_000]).unwrap();
+        }
+        zip.finish().unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() < 10_000);
+        let refused = unpacks_within(&path, 1_000_000).unwrap_err();
+        let allowed = unpacks_within(&path, 1_400_000);
+        std::fs::remove_file(&path).ok();
+        assert!(refused.contains("unpacks to more than"), "{refused}");
+        assert_eq!(allowed, Ok(()), "the parts are added up, and the limit itself is allowed");
+    }
+
+    #[test]
+    fn a_file_that_is_no_zip_is_left_to_the_workbook_reader() {
+        let path = std::env::temp_dir().join(format!("vera-nozip-{}.xls", std::process::id()));
+        std::fs::write(&path, "not a zip").unwrap();
+        let passed = unpacks_within(&path, 10);
+        std::fs::remove_file(&path).ok();
+        assert_eq!(passed, Ok(()));
     }
 }

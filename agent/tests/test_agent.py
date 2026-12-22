@@ -87,7 +87,8 @@ def test_nothing_but_a_plan_can_reach_the_database(session, shop):
 
 
 def test_follow_ups_see_the_conversation(session, shop):
-    planner = ScriptedPlanner([Proposal("plan", plan=TOTAL), Proposal("plan", plan=TOTAL)])
+    north = {"steps": [{**TOTAL["steps"][0], "filter": [{"col": "store", "op": "eq", "value": "North"}]}]}
+    planner = ScriptedPlanner([Proposal("plan", plan=TOTAL), Proposal("plan", plan=north)])
     session.agent = Agent(session.store, planner)
     session.ask(shop.id, "total sales?")
     session.ask(shop.id, "and for North?")

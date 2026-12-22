@@ -40,12 +40,19 @@ def test_a_count_of_rows_is_not_given_for_a_count_of_things(loaded, question):
     assert not answer.rows
 
 
-@pytest.mark.parametrize("question", ["How many rows are for Gadget?", "How many sales were over 5 units?",
-                                      "How many rows for Gadget have units over 4?"])
-def test_a_question_about_rows_is_answered(loaded, question):
+def _over(units):
+    return {"col": "units", "op": "gt", "value": units}
+
+
+@pytest.mark.parametrize(("question", "conditions"), [
+    ("How many rows are for Gadget?", [GADGET]),
+    ("How many sales were over 5 units?", [_over(5)]),
+    ("How many rows for Gadget have units over 4?", [GADGET, _over(4)]),
+])
+def test_a_question_about_rows_is_answered(loaded, question, conditions):
     store, report = loaded
     report.profile.row_label = "sale" if "sales" in question else "row"
-    assert Agent(store, ScriptedPlanner([_count(GADGET)])).ask(report, question).status == "answered"
+    assert Agent(store, ScriptedPlanner([_count(*conditions)])).ask(report, question).status == "answered"
 
 
 def test_without_a_column_of_how_many_there_is_nothing_to_ask(tmp_path):

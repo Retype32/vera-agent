@@ -23,6 +23,7 @@ from vera import answer as wording
 from vera import audit as audits
 from vera import insights
 from vera.counting import rows_or_things
+from vera.coverage import nameless_winner, overlooked, ranked_amounts
 from vera.engine import PlanRun, run_plan
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -204,15 +205,20 @@ class Agent:
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
-                break
-            feedback = run.errors
+                doubts = self._doubts(question, report, run)
+                if not doubts:
+                    break
+                attempts[-1].errors = doubts
+                run = None
+            feedback = attempts[-1].errors
         if run is None or not run.ok:
             return self._refused(question, attempts)
         result = run.result
         assert result is not None
-        which = rows_or_things(question, run.plan or {}, report)
-        if which or mixed:
-            return Answer("clarify", which or mixed, question, self.planner.name, plan=asked, attempts=attempts)
+        which = (rows_or_things(question, run.plan or {}, report) or mixed
+                 or nameless_winner(run.plan or {}, report, result.columns, result.rows))
+        if which:
+            return Answer("clarify", which, question, self.planner.name, plan=asked, attempts=attempts)
         read_as = restate(asked, report.profile) if asked else ""
         if not result.rows and result.shape == "summary":
             # "No rows match" is no figure: more often the question was misread than answered.
@@ -359,6 +365,17 @@ class Agent:
             trace=[{"id": f.kind, "shape": "summary", "sql": f.sql, "params": f.params, "columns": f.columns,
                     "rows": f.rows[:50], "row_count": len(f.rows), "truncated": False} for f in facts])
 
+    @staticmethod
+    def _doubts(question: str, report: Report, run: PlanRun) -> list[dict[str, str]]:
+        """Why a plan that ran may still answer another question than the one asked."""
+        if not run.plan or run.result is None:
+            return []
+        doubts = [w for w in run.warnings if w["code"] == "unused_step"]
+        for found in (ranked_amounts(run.plan, report), overlooked(question, run.plan, report, run.result.rows)):
+            if found:
+                doubts.append(found)
+        return doubts
+
     def _refused(self, question: str, attempts: list[Attempt]) -> Answer:
         """No valid plan after every try: say what stood in the way, in the checker's words."""
         errors = attempts[-1].errors if attempts else []
@@ -366,6 +383,12 @@ class Agent:
         if unknown:
             # The question names something the report does not hold: ask, do not guess.
             return Answer("clarify", unknown[0]["message"] + " Which did you mean?", question,
+                          self.planner.name, attempts=attempts)
+        overlooked_names = next((e for e in errors if e["code"] == "overlooked"), None)
+        if overlooked_names:
+            named = overlooked_names["message"].removeprefix("The question names ").partition(", and the plan")[0]
+            return Answer("cannot_answer", f"I could not find a place in this report for {named}, so I have not "
+                          "answered. Please check the name, or ask with the report's own words.", question,
                           self.planner.name, attempts=attempts)
         detail = errors[0]["message"] if errors else "no plan was proposed"
         return Answer("cannot_answer", f"I could not form a valid query for that ({detail})", question,

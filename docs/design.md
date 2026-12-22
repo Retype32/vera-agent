@@ -56,6 +56,7 @@ this matters more for audit work than raw coverage does.
 | Memory & Hybrid RAG retrieval | `agent/vera/memory.py`, `retrieve.py` | built: single DuckDB file, SQL TF-IDF + Jaro-Winkler, `mem_embeddings` (`HashEmbedder` / `OllamaEmbedder`), RRF fusion; see [memory.md](memory.md) |
 | Two versions of a report | `agent/vera/compare.py` | built; 100/100 made-up pairs with planted edits; CLI, HTTP, page |
 | Rows or things | `agent/vera/counting.py` | built; asks back when a count could mean units |
+| Names and numbers of the question | `agent/vera/coverage.py` | built; what the plan leaves out is sent back, then declined |
 | Totals among the rows | `agent/vera/totals.py` | built; found by arithmetic or by name, kept out of sums and rankings |
 | Figures beside the right name | `answer.misplaced_figures` | built; a sieve for English word order |
 | Connector for assistants | `connector/` | built; five tools over MCP, separate package; see [connector.md](connector.md) |
@@ -264,13 +265,20 @@ cannot emit a plan about a column that is not there.
   is a total, the person is asked. Asking for that row by name still works.
 * **A file may not ask for more than 25 million cells.** A 1.4 KB workbook with one cell in each
   far corner asked for 549 GB. Sheets are now measured cell by cell before they are laid out,
-  and one that is too large is refused with its size and the likely cause.
+  and one that is too large is refused with its size and the likely cause. A workbook that
+  unpacks to more than 1 GB is refused too; it is counted by unpacking, not by the size it states.
 * **A quote that never closes is an error.** Read as one long field, it made every later row
   vanish without a word. An inch mark inside a field (`19" screen`) opens nothing.
 * **A report that contradicts itself says so beside every answer,** not only on the page: an
   answer read by an assistant or a script carries the same warning.
 * **Shares are given only of a whole.** "28% of the total shown" was printed for averages and for
   the top few of a ranking, where it means nothing.
+* **A valid plan must also be about the question.** The checker proves that a plan can run, not
+  that it answers what was asked. Every quoted phrase, name, code and number in the question must
+  now appear in the plan, its result or the report's title; if not, the planner is told which one
+  is missing, and after the last try the question is declined by that name. The same step refuses
+  a plan with a part its answer never uses, a ranking whose names are amounts, and a winner whose
+  name is blank. Some right answers are lost this way, which is the trade Vera makes.
 * **No matching rows is a decline.** "Nothing matches" after a misread question reads like a
   finding. Grouped answers without rows now say what was looked for and count as declined.
 * **A figure must stand beside its own name.** `check_figures` asks whether a number exists;
