@@ -117,3 +117,24 @@ fn a_row_that_says_one_thing_in_every_column_is_data() {
     );
     assert_eq!(heads(&t), ["Berth", "North Boats", "South Boats", "West Boats"]);
 }
+
+#[test]
+fn numbers_that_count_up_from_one_can_name_columns() {
+    let t = read(
+        "Rower,Boat,1,2,3,4,5,6\nAnn,Red,81,77,92,68,85,79\nBea,Red,74,88,69,95,71,83\nCy,Blue,66,91,87,73,94,62\nDi,Blue,89,65,78,84,67,96\n", &[],
+    );
+    assert_eq!(heads(&t), ["Rower", "Boat", "1", "2", "3", "4", "5", "6"]);
+    assert_eq!(t.rows.len(), 4);
+    // Under a row of names they are only the numbers of the columns.
+    let t = read("Berth,May,June,July,August\nB1,1,2,3,4\nB2,9,3,5,5\nB3,3,4,8,6\n", &[]);
+    assert_eq!((t.layout.header_row, t.rows.len()), (1, 3));
+}
+
+#[test]
+fn age_bands_can_name_columns() {
+    let t = read(
+        "Complaint,All,Under 5,5–9,10–14,15–19\nCough,100,10,20,30,40\nFever,90,9,18,27,36\nRash,50,5,10,15,20\n", &[],
+    );
+    assert_eq!(heads(&t), ["Complaint", "All", "Under 5", "5–9", "10–14", "15–19"]);
+    assert_eq!(t.rows.len(), 3);
+}

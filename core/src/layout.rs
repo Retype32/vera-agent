@@ -229,7 +229,9 @@ fn is_names(grid: &Grid, at: usize) -> bool {
     cols.len() >= 2
         && !cols.iter().any(|&c| is_placeholder(&row[c]))
         && !headings::repeats_under_names(grid, at)
-        && (cols.iter().all(|&c| kind_of(&row[c]) == Some(Kind::Text)) || names_periods(grid, at))
+        && (cols.iter().all(|&c| kind_of(&row[c]) == Some(Kind::Text))
+            || names_periods(grid, at)
+            || headings::names_in_order(grid, at))
 }
 
 /// The header is the row whose columns the rows below keep filling, consistently.
@@ -242,11 +244,11 @@ fn find_header(grid: &Grid) -> Option<(usize, f64)> {
             continue;
         }
         let texts = cols.iter().filter(|&&i| kind_of(&row[i]) == Some(Kind::Text)).count();
-        if texts * 2 < c && !names_periods(grid, r) {
+        if texts * 2 < c && !names_periods(grid, r) && !headings::names_in_order(grid, r) {
             continue;
         }
         if cols.iter().any(|&i| row[i].as_text().is_some_and(|t| t.chars().count() > 80))
-            || cols.iter().filter(|&&i| marked_amount(&row[i])).count() * 2 >= c
+            || (cols.iter().filter(|&&i| marked_amount(&row[i])).count() * 2 >= c && !headings::names_in_order(grid, r))
         {
             continue;
         }

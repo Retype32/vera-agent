@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use crate::grid::{Cell, Grid, Merge};
 use crate::layout::{filled, header_text, is_year, kind_of, split_key_value, Kind};
+use crate::values::{read_cell, Reading};
 
 /// Plans take names of up to 64 characters; this leaves room for a number at the end.
 const LONGEST_NAME: usize = 56;
@@ -109,4 +110,52 @@ pub(crate) fn repeats_under_names(grid: &Grid, at: usize) -> bool {
         && texts(row) == 1
         && (0..named[0]).any(|c| above[c].is_empty() && !row[c].is_empty())
         && named.iter().filter(|&&c| kind_of(&next[c]) == Some(Kind::Text)).count() * 2 > named.len()
+}
+
+/// The lowest and highest whole number a heading stands for: "7", "5–9", "Under 5", "65 and over".
+fn band(cell: &Cell) -> Option<(i64, i64)> {
+    if let Reading::Num { value, integral: true } = read_cell(cell) {
+        return Some((value as i64, value as i64));
+    }
+    let text = cell.as_text()?.trim().to_lowercase();
+    let number = |t: &str| t.trim().parse::<i64>().ok().filter(|n| (0..1000).contains(n));
+    for before in ["under ", "below ", "less than ", "<"] {
+        if let Some(n) = text.strip_prefix(before).and_then(number) {
+            return Some((0, n - 1));
+        }
+    }
+    for after in ["+", " and over", " and older", " or more", " or over", " and above"] {
+        if let Some(n) = text.strip_suffix(after).and_then(number) {
+            return Some((n, i64::MAX));
+        }
+    }
+    let (from, to) = text.split_once(['-', '–', '—']).or_else(|| text.split_once(" to "))?;
+    let (from, to) = (number(from)?, number(to)?);
+    (from < to).then_some((from, to))
+}
+
+/// Does this row name its columns after numbers that follow one another: 1, 2, 3, 4 for the
+/// questions of a test, or age bands of which each begins where the last one ended? Under
+/// names of their own they are only the numbers of the columns, or data.
+pub(crate) fn names_in_order(grid: &Grid, at: usize) -> bool {
+    let row = &grid.rows[at];
+    let cols = filled(row);
+    let (mut bands, mut numbered): (Vec<(i64, i64)>, Vec<usize>) = (Vec::new(), Vec::new());
+    for &c in &cols {
+        match band(&row[c]) {
+            Some(found) => {
+                bands.push(found);
+                numbered.push(c);
+            }
+            None if kind_of(&row[c]) == Some(Kind::Text) => {}
+            None => return false,
+        }
+    }
+    let ranges = bands.iter().filter(|(from, to)| from != to).count();
+    let above = (0..at).rev().find(|&r| !filled(&grid.rows[r]).is_empty());
+    let first_word = cols.first().is_some_and(|&c| band(&row[c]).is_none());
+    first_word
+        && bands.windows(2).all(|w| w[0].1 != i64::MAX && w[1].0 == w[0].1 + 1)
+        && (if ranges == 0 { bands.len() >= 4 && bands[0].0 <= 1 } else { bands.len() >= 3 && ranges >= 2 })
+        && !above.is_some_and(|r| numbered.iter().filter(|&&c| !grid.rows[r][c].is_empty()).count() * 2 > numbered.len())
 }
