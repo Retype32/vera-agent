@@ -28,6 +28,7 @@ from vera.planner.base import Planner, Turn
 from vera.report import Report
 from vera.restate import plural, restate
 from vera.store import Store
+from vera.totals import InnerTotal, inner_totals, keep_apart
 
 #: Times the planner may correct a plan the checker refused.
 MAX_REPAIRS = 2
@@ -110,6 +111,12 @@ class Agent:
         self.wording_chat = wording_chat
         self.max_repairs = max(0, int(max_repairs))
         self._findings_cache: dict[str, list[audits.Finding]] = {}
+        self._totals_cache: dict[str, list[InnerTotal]] = {}
+
+    def _totals_in(self, report: Report) -> list[InnerTotal]:
+        if report.id not in self._totals_cache:
+            self._totals_cache[report.id] = inner_totals(self.store, report)
+        return self._totals_cache[report.id]
 
     def _findings_for(self, report: Report) -> list[audits.Finding]:
         if report.id not in self._findings_cache:
@@ -189,6 +196,11 @@ class Agent:
                 status = proposal.action if proposal.action in ("cannot_answer", "clarify") else "cannot_answer"
                 return Answer(status, proposal.message, question, self.planner.name, attempts=attempts)
             run = run_plan(self.store, report, proposal.plan)
+            asked, kept_apart, mixed = run.plan, None, None
+            if run.ok:
+                apart, kept_apart, mixed = keep_apart(self.store, report, self._totals_in(report), run.plan)
+                if kept_apart:
+                    run = run_plan(self.store, report, apart)
             attempts.append(Attempt("plan", proposal.plan, proposal.message, run.errors,
                                     raw=proposal.raw, stats=proposal.stats))
             if run.ok:
@@ -199,8 +211,13 @@ class Agent:
         result = run.result
         assert result is not None
         which = rows_or_things(question, run.plan or {}, report)
-        if which:
-            return Answer("clarify", which, question, self.planner.name, attempts=attempts)
+        if which or mixed:
+            return Answer("clarify", which or mixed, question, self.planner.name, plan=asked, attempts=attempts)
+        read_as = restate(asked, report.profile) if asked else ""
+        if not result.rows and result.shape == "summary":
+            # "No rows match" is no figure: more often the question was misread than answered.
+            return Answer("cannot_answer", f"No row of the report fits that. I looked for: {read_as}.", question,
+                          self.planner.name, plan=asked, attempts=attempts, read_as=read_as)
         source_rows: list[int] = []
         if result.shape == "rows" and result.columns and result.columns[0]["name"] == "_row":
             source_rows = [row[0] for row in result.rows]
@@ -208,7 +225,7 @@ class Agent:
             known = report.profile.column(column["name"])
             column["label"] = known.label if known and known.label else column["name"].replace("_", " ")
             column["role"] = known.role if known else ("id" if column["name"] == "_row" else "measure")
-        notes = [w["message"] for w in run.warnings]
+        notes = [w["message"] for w in run.warnings] + ([kept_apart] if kept_apart else [])
         tie = self._tie_note(report, run, result)
         if tie:
             notes.append(tie)
@@ -223,7 +240,7 @@ class Agent:
             "answered", wording.render(result, report.profile), question, self.planner.name,
             columns=result.columns, rows=result.rows, truncated=result.truncated, source_rows=source_rows,
             plan=run.plan, attempts=attempts, notes=notes,
-            read_as=restate(run.plan, report.profile) if run.plan else "",
+            read_as=read_as,
             claims=wording.summary_claims(result, report.profile),
             trace=[{"id": s.id, "shape": s.shape, "sql": s.sql, "params": s.params,
                     "columns": s.columns, "rows": s.rows[:50], "row_count": len(s.rows),
