@@ -183,3 +183,16 @@ pub(crate) fn label_under_periods(grid: &Grid, bottom: usize) -> Option<usize> {
         && label.chars().count() <= 60 && split_key_value(label).is_none())
     .then_some(c)
 }
+
+/// Does a group of the row above `at` begin at column `c`? Names under one group do not
+/// reach into the next. A title or a key line alone on its row begins no group.
+pub(crate) fn group_begins(grid: &Grid, at: usize, c: usize) -> bool {
+    at > 0 && !grid.rows[at - 1][c].is_empty() && filled(&grid.rows[at - 1]).len() >= 2
+}
+
+/// The years that stand in a row more than once, when they fill most of it: 2031 and 2032
+/// under every group, beside a column for some other year.
+pub(crate) fn repeated(years: &[i64]) -> Vec<i64> {
+    let again: Vec<i64> = years.iter().copied().filter(|y| years.iter().filter(|x| *x == y).count() > 1).collect();
+    if again.len() * 3 >= years.len() * 2 { again } else { Vec::new() }
+}

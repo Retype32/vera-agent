@@ -150,3 +150,18 @@ fn the_name_of_the_row_labels_can_stand_under_the_word_for_the_years() {
     let t = read("Year,Boats,Crew\nNorth,,\n2031,4,9\n2032,5,8\nSouth,,\n2031,6,7\n2032,7,6\n", &[]);
     assert_eq!(heads(&t), ["Section", "Year", "Boats", "Crew"]);
 }
+
+#[test]
+fn a_name_in_a_middle_row_stops_where_the_next_group_begins() {
+    let t = read(
+        "Timber,Upper yard,,,Lower yard,,,Order for:\n,,,net,,,net,\n,2031,2032,gain,2031,2032,gain,2026\n\
+         Oak,512,547,35,268,251,-17,900\nAsh,433,419,-14,376,390,14,800\nElm,625,688,63,157,149,-8,700\n",
+        &[],
+    );
+    assert_eq!(
+        heads(&t),
+        ["Timber", "Upper yard 2031", "Upper yard 2032", "Upper yard net gain", "Lower yard 2031", "Lower yard 2032",
+         "Lower yard net gain", "Order for: 2026"]
+    );
+    assert_eq!((t.layout.header_row, t.rows.len()), (3, 3));
+}

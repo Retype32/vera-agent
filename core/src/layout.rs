@@ -211,7 +211,7 @@ fn names_periods(grid: &Grid, at: usize) -> bool {
         _ => false,
     };
     let run = match (years.len(), dates.len()) {
-        (n, 0) if n >= 2 => steady(years),
+        (n, 0) if n >= 2 => steady(headings::repeated(&years)) || steady(years),
         (0, n) => n >= 2 && n == cols.len(),
         _ => false,
     };
@@ -463,7 +463,7 @@ fn group_merges(grid: &Grid, at: usize) -> Vec<&Merge> {
 ///
 /// Where the file says which cells are merged, a group covers exactly those columns.
 /// Elsewhere a group name covers its own column and those to its right until the next name
-/// or an empty column. Above an empty cell it is no group but the column's own name
+/// or an empty column, and never past the start of a group above it. Above an empty cell it is no group but the column's own name
 /// ("Store" in a cell merged over both rows).
 fn spread(grid: &Grid, at: usize, below: &[String]) -> Vec<String> {
     let row = &grid.rows[at];
@@ -482,6 +482,8 @@ fn spread(grid: &Grid, at: usize, below: &[String]) -> Vec<String> {
             }
             if !own.is_empty() {
                 group = own;
+            } else if headings::group_begins(grid, at, c) {
+                group.clear();
             }
             group.clone()
         })
