@@ -7,6 +7,7 @@ import pytest
 from vera.agent import Agent
 from vera.planner.base import Proposal
 from vera.planner.scripted import ScriptedPlanner
+from vera.printed import heading_as_value
 from vera.report import ingest
 from vera.store import Store
 
@@ -68,3 +69,22 @@ def test_the_top_of_an_ordered_list_keeps_its_limit(ask):
     answer = ask(STOCK, "Which part is short by the most?", select=["part", "short_by"], limit=1,
                  order_by=[{"by": "short_by", "dir": "desc"}])
     assert len(answer.rows) == 1
+
+
+#: The heading comes again further down, as it does where a report starts a new page.
+PAGED = "Route,Calls per week,Note\nHarbour,14,a\nMill,9,b\nRoute,Calls per week,Note\nStation,21,a\nPark,6,b\n"
+
+
+def test_a_plan_that_looks_for_a_heading_among_the_values_is_sent_back(tmp_path):
+    path = tmp_path / "t.csv"
+    path.write_text(PAGED, encoding="utf-8")
+    report = ingest(Store(), path, use_library=False)
+    column = report.profile.columns[1]
+    plan = {"steps": [{"id": "a", "filter": [_is(column.name, "Calls per Week")],
+                       "measures": [{"fn": "count", "as": "n"}]}]}
+    found = heading_as_value(plan, report)
+    assert found and "heading" in found["message"]
+    plan["steps"][0]["filter"] = [_is("route", "Route")]
+    assert heading_as_value(plan, report) is None  # One word can be a heading and a value too.
+    plan["steps"][0]["filter"] = [_is("route", "Harbour")]
+    assert heading_as_value(plan, report) is None

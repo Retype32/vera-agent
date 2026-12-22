@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from vera.coverage import _conditions
 from vera.report import Report
 from vera.store import Store, quote
 from vera.totals import _selected
@@ -63,3 +64,22 @@ def every_match(question: str, plan: dict[str, Any]) -> dict[str, Any]:
             or _SOME.search(question) or re.search(rf"(?<!\d){limit}(?!\d)", question):
         return plan
     return {**plan, "steps": [*steps[:-1], {k: v for k, v in step.items() if k != "limit"}]}
+
+
+def heading_as_value(plan: dict[str, Any], report: Report) -> dict[str, str] | None:
+    """A condition that looks for a column's own heading among its values.
+
+    A heading that is printed again further down is read as a value, and a model that wants the
+    column then asks for the rows that say its name. Those rows hold no figures.
+    """
+    for condition in _conditions(plan):
+        column = report.profile.column(condition["col"])
+        if column is None or condition["op"] not in ("eq", "in", "contains"):
+            continue
+        heading = re.findall(r"[^\W_]+", (column.header or "").casefold())
+        for value in condition["value"] if isinstance(condition["value"], list) else [condition["value"]]:
+            if len(heading) > 1 and re.findall(r"[^\W_]+", str(value).casefold()) == heading:
+                return {"code": "heading", "at": "question", "message":
+                        f"The plan looks for rows where {column.name} is \"{value}\", which is the heading of that "
+                        "column and not a value. Leave that condition out, and use \"sum\" or \"select\" on it."}
+    return None

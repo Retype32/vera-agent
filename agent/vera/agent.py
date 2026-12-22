@@ -45,7 +45,7 @@ from vera.join import join_steps
 from vera.likenamed import one_of_like_named
 from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
-from vera.printed import as_printed, every_match
+from vera.printed import as_printed, every_match, heading_as_value
 from vera.report import Report
 from vera.restate import measure_words, plural, restate
 from vera.store import Store
@@ -438,6 +438,7 @@ class Agent:
                       too_fine(question, run.plan, report),
                       not_offered(question, run.plan, report),
                       spread_condition(run.plan, report),
+                      heading_as_value(run.plan, report),
                       invented(f"{question} {earlier}", run.plan, report),
                       over_no_rows(run.plan, report, self.store),
                       left_apart(question, run.plan, report, run.result.rows),
