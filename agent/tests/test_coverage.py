@@ -105,13 +105,13 @@ def test_a_missing_name_is_listed_once(session, shop):
 GROUPS = """Group,Staff,Weekly pay
 Everyone over 16,900,100
 Married,500,60
-Never married,400,40
+Part time,400,40
 "North side, over 16",300,30
 Married,200,20
-Never married,100,10
+Part time,100,10
 "South side, over 16",600,70
 Married,300,40
-Never married,300,30
+Part time,300,30
 """
 
 
@@ -128,7 +128,7 @@ def of_one_name(name):
 
 
 def test_rows_of_one_name_under_different_parts_are_not_added_up(session, groups):
-    answer = ask(session, groups, "How large is the staff that never married?", of_one_name("Never married"))
+    answer = ask(session, groups, "How large is the staff working part time?", of_one_name("Part time"))
     assert answer.status == "clarify"
     assert "3 rows" in answer.text and "4, 7, 10" in answer.text
 
@@ -143,14 +143,14 @@ def test_rows_of_one_name_in_a_list_of_sales_are_added_up(session, tmp_path):
 
 def test_rows_are_not_counted_where_the_report_prints_the_number(session, tmp_path):
     path = tmp_path / "sizes.csv"
-    path.write_text("Size,Urban homes,Rural homes\n1,4859,5348\n2,9333,6307\n3,6766,3737\n4,3592,1495\n",
+    path.write_text("Size,Urban homes,Rural homes\n1,2150,1840\n2,3275,2610\n3,1425,1190\n4,865,730\n",
                     encoding="utf-8")
     report = session.load(path)
     size = [{"col": "size", "op": "eq", "value": 3}]
     counted = {"steps": [{"id": "a", "filter": size, "measures": [{"fn": "count", "as": "n"}]}]}
     read = {"steps": [{"id": "a", "filter": size, "measures": [{"fn": "sum", "col": "urban_homes", "as": "n"}]}]}
     answer = ask(session, report, "How many urban homes are of size 3?", counted, read)
-    assert [str(c) for c in answer.rows[0]] == ["6766"]
+    assert [str(c) for c in answer.rows[0]] == ["1425"]
     assert "urban_homes" in answer.attempts[0].errors[0]["message"]
     value = ask(session, report, "What is the figure of urban homes at size 3?", counted, read)
     assert "not for a count" in value.attempts[0].errors[0]["message"]
@@ -199,7 +199,7 @@ def test_the_winner_is_given_by_name_as_well_as_by_number(session, tmp_path):
 
 def test_answers_yes_and_no_are_both_amounts(session, tmp_path):
     path = tmp_path / "votes.csv"
-    path.write_text("Question,Votes yes,Votes no\nA,37,3\nB,40,0\nC,39,1\nD,16,4\nE,12,9\n", encoding="utf-8")
+    path.write_text("Question,Votes yes,Votes no\nA,21,8\nB,26,3\nC,14,15\nD,28,1\nE,19,10\n", encoding="utf-8")
     assert session.load(path).profile.column("votes_no").role == "measure"
 
 

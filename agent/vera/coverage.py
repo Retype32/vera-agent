@@ -282,7 +282,7 @@ _WHOLE = re.compile(r"\b(?:total|totals|sum|combined|altogether|overall|all|aver
 def look_alikes(question: str, plan: dict[str, Any], report: Report, store: Store) -> str | None:
     """A question to ask back when a figure adds up rows of one name from different parts of a table.
 
-    A published table repeats "Never married" under each group of people. Nothing in the rows
+    A published table repeats "Part time" under each group of people. Nothing in the rows
     themselves says which group, so adding them up mixes the whole with its parts.
     """
     step = _final(plan)
@@ -326,7 +326,7 @@ def _repeated(conditions: list[dict[str, Any]], report: Report, store: Store) ->
 def look_alike_columns(question: str, plan: dict[str, Any], report: Report) -> str | None:
     """A question to ask back when several headings end alike and the question fits them all.
 
-    "Adverse decisions" may stand under "Low", "Medium" and "High". A plan has to pick one, and
+    "Decisions made" may stand under "Low", "Medium" and "High". A plan has to pick one, and
     the question did not. A column for the whole is taken to be meant when nothing is said.
     """
     asked = _words(question)

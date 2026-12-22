@@ -1273,13 +1273,13 @@ mod tests {
 
     #[test]
     fn a_line_break_inside_a_name_reads_as_a_space() {
-        let t = table("Trade,Staff\n\"Mining, oil\nand gas\",5\nFarming,7\nFishing,9\n");
-        assert_eq!(t.rows[0].1[0].as_deref(), Some("Mining, oil and gas"));
+        let t = table("Trade,Staff\n\"Joinery, roofs\nand floors\",5\nFarming,7\nFishing,9\n");
+        assert_eq!(t.rows[0].1[0].as_deref(), Some("Joinery, roofs and floors"));
     }
 
     #[test]
     fn large_counts_are_not_reference_numbers() {
-        let t = table("Year,Homes,Ref\n2005,365760,100241\n2006,1411120,100242\n2007,417840,100243\n2008,422810,100244\n");
+        let t = table("Year,Homes,Ref\n2005,512300,100241\n2006,533870,100242\n2007,547900,100243\n2008,561450,100244\n");
         assert!(!column(&t, "homes").id_like);
         assert!(column(&t, "ref").id_like);
     }
