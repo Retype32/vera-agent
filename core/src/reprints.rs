@@ -9,11 +9,11 @@
 
 use std::collections::HashSet;
 
-use crate::grid::Grid;
-use crate::layout::{filled, header_text, kind_of, split_key_value, Kind};
+use crate::grid::{Cell, Grid};
+use crate::layout::{filled, header_text, is_year, kind_of, split_key_value, Kind};
 
 pub(crate) struct Blocks {
-    /// What the names are names of: the key they share ("Mill: Upper"), or "Section".
+    /// What the names are names of: the key they share ("Mill: Upper"), "Year", or "Section".
     pub header: String,
     /// The first grid row each block's heading or name takes, with the name. The first is the table's own.
     starts: Vec<(usize, String)>,
@@ -106,8 +106,10 @@ pub(crate) fn find(grid: &Grid, top: usize, bottom: usize) -> Option<Blocks> {
     if corner.is_none() {
         skip.extend(lines[1..].iter().flatten());
     }
+    let years = names.iter().all(|n| is_year(&Cell::Text(n.clone())));
     let (header, names) = match keyed {
         Some(pairs) => (pairs[0].0.clone(), pairs.into_iter().map(|(_, value)| value).collect()),
+        None if years => ("Year".to_string(), names),
         None => ("Section".to_string(), names),
     };
     Some(Blocks { header, starts: tops.into_iter().zip(names).collect(), skip, corner: corner.map(|(_, c)| c) })

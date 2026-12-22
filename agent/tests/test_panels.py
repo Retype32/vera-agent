@@ -77,3 +77,56 @@ def test_the_whole_and_one_of_its_blocks_are_not_added(tmp_path):
     session = Session(ScriptedPlanner([Proposal("plan", plan=both)] * 4))
     report = session.load(path, use_library=False)
     assert session.ask(report.id, "looms in total and on Hill side").rows != [[860]]
+
+
+CREWS = ("Season,Boats,Catch rate\nCrew one,,\n2031,40,3.5\n2032,52,3.9\n2033,61,4.4\n,,\n"
+         "Crew two,,\n2031,70,2.5\n2032,66,2.8\n2033,58,3.1\n")
+
+
+def _asks(tmp_path, text, question, **step):
+    path = tmp_path / "blocks.csv"
+    path.write_text(text, encoding="utf-8")
+    plan = {"steps": [{"id": "answer", **step}]}
+    session = Session(ScriptedPlanner([Proposal("plan", plan=plan)] * 4))
+    return session.ask(session.load(path, use_library=False).id, question)
+
+
+def _of(fn, col):
+    return [{"fn": fn, "col": col, "as": "n"}]
+
+
+@pytest.mark.parametrize(("question", "step"), [
+    ("Boats in season 2031?",
+     {"filter": [{"col": "season", "op": "eq", "value": 2031}], "measures": _of("sum", "boats")}),
+    ("First season with more than 55 boats?",
+     {"filter": [{"col": "boats", "op": "gt", "value": 55}], "measures": _of("min", "season")}),
+    ("Which season had the highest catch rate?",
+     {"select": ["season", "catch_rate"], "order_by": [{"by": "catch_rate", "dir": "desc"}], "limit": 1}),
+])
+def test_a_question_that_fits_several_blocks_is_asked_back(tmp_path, question, step):
+    answer = _asks(tmp_path, CREWS, question, **step)
+    assert answer.status == "clarify" and "Crew one" in answer.text and "Crew two" in answer.text
+
+
+def test_naming_the_block_or_asking_for_all_of_them_is_answered(tmp_path):
+    season = {"col": "season", "op": "eq", "value": 2031}
+    one = _asks(tmp_path, CREWS, "Boats of crew two in 2031?", measures=_of("sum", "boats"),
+                filter=[season, {"col": "section", "op": "eq", "value": "Crew two"}])
+    assert one.rows == [[70]]
+    assert _asks(tmp_path, CREWS, "Total boats in 2031?", filter=[season], measures=_of("sum", "boats")).rows == [[110]]
+    per = _asks(tmp_path, CREWS, "Boats per crew?", group_by=["section"], measures=_of("sum", "boats"))
+    assert per.status == "answered"
+
+
+def test_blocks_of_different_rows_are_no_reason_to_ask(tmp_path):
+    text = "Person,Knot,Boats\nCrew one,,\nAnselm,a,4\nBerit,b,5\n,,\nCrew two,,\nCorin,c,7\nDagny,d,2\n"
+    answer = _asks(tmp_path, text, "Most boats?", measures=_of("max", "boats"))
+    assert answer.status == "answered"
+
+
+def test_blocks_named_by_year_have_a_year_column(tmp_path):
+    path = tmp_path / "years.csv"
+    path.write_text("2031,Bales,Rolls\nWool,4,17\nFlax,6,25\n,,\n2032,Bales,Rolls\nWool,5,18\nFlax,9,21\n",
+                    encoding="utf-8")
+    report = ingest(Store(), path, use_library=False)
+    assert report.profile.columns[0].name == "year" and report.profile.columns[0].role != "measure"

@@ -22,7 +22,7 @@ fn a_name_in_the_corner_of_each_heading_is_the_block() {
         "2031,Dyed,,Plain,\n,Bales,Rolls,Bales,Rolls\nWool,4,17,8,3\nFlax,6,25,1,9\n,,,,\n\
          2032,Dyed,,Plain,\n,Bales,Rolls,Bales,Rolls\nWool,5,18,7,2\nFlax,9,21,4,6\n",
     );
-    assert_eq!(column(&t, "section"), ["2031", "2031", "2032", "2032"]);
+    assert_eq!(column(&t, "year"), ["2031", "2031", "2032", "2032"]);
     assert_eq!(column(&t, "column_a"), ["Wool", "Flax", "Wool", "Flax"]);
     assert_eq!(column(&t, "dyed_rolls"), ["17", "25", "18", "21"]);
 }

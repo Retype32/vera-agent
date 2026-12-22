@@ -356,6 +356,11 @@ cannot emit a plan about a column that is not there.
   tell apart. The blocks are now read together with a column for the name, but only when their rows
   are the same rows, or their names share a key ("Site: …"). Two tables that merely measure the same things stay
   apart. The layout is measured as `reprinted`.
+* **A question that fits several blocks is asked back.** Where the same rows stand once in every
+  block and neither the question nor the plan names a block, one row's figure, an average or a
+  "highest" belongs to a block the person did not choose. A sum over all blocks is still given when
+  the question asks for a total, and blocks named by year are no reason to ask. This trades some
+  answers for questions back: of 69 logged right answers it stopped none, of 47 wrong ones one more.
 
 ## Next steps, in order
 

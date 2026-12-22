@@ -159,7 +159,7 @@ pub(crate) fn filled(row: &[Cell]) -> Vec<usize> {
 }
 
 /// A whole number that reads as a year.
-fn is_year(cell: &Cell) -> bool {
+pub(crate) fn is_year(cell: &Cell) -> bool {
     match cell {
         Cell::Num(n) => n.fract() == 0.0 && (1900.0..=2100.0).contains(n),
         Cell::Text(t) => t.len() == 4 && t.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y)),

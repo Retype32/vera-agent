@@ -22,7 +22,7 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights, links
-from vera.blocks import read_the_whole, told_apart, whole_blocks
+from vera.blocks import read_the_whole, told_apart, which_block, whole_blocks
 from vera.counting import rows_or_things
 from vera.coverage import (
     added_instead_of_compared,
@@ -269,6 +269,7 @@ class Agent:
         result = run.result
         assert result is not None
         which = (rows_or_things(question, run.plan or {}, report) or mixed
+                 or which_block(self.store, report, whole_blocks(self.store, report), question, run.plan or {})
                  or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
                  or (look_alike_columns(question, run.plan, report) if run.plan else None)
                  or nameless_winner(run.plan or {}, report, result.columns, result.rows))

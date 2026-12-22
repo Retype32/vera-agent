@@ -73,3 +73,61 @@ def _names(part: Any, column: str) -> bool:
     if isinstance(part, list):
         return any(_names(v, column) for v in part)
     return part == column
+
+
+#: Words that ask for all the blocks together.
+_TOGETHER = re.compile(r"\b(?:totals?|combined|altogether|together|overall|all|both|sum)\b", re.IGNORECASE)
+
+
+def which_block(store: Store, report: Report, blocks: dict[str, str], question: str,
+                plan: dict[str, Any]) -> str | None:
+    """What to ask back when the same rows stand in every block and neither question nor plan says which block.
+
+    One figure for "season 2031" exists per crew. Their sum is an answer when all are asked for
+    together; any one of them, or the average, would be an answer to a question nobody put.
+    """
+    steps = [s for s in plan.get("steps") or [] if not s.get("from")]
+    for column in report.layout["columns"]:
+        name = column["name"]
+        # Years are no such parts: the highest of all years is what "the highest" asks for.
+        if column["source"] is not None or column["type"] != "text" or column["distinct"] < 2 or name in blocks:
+            continue
+        silent = [s for s in steps
+                  if not any(_names(s.get(k), name) for k in ("filter", "measures", "group_by", "select"))]
+        keys = _row_keys(store, report, name) if silent else set()
+        if any(_picks_one(step, keys, question, report) for step in silent):
+            listed = ", ".join(f'"{v}"' for v in column["samples"][:4]) + (", …" if column["distinct"] > 4 else "")
+            return (f"The report gives these rows once for each of {column['distinct']} parts: {listed}. "
+                    "Which part do you mean?")
+    return None
+
+
+def _picks_one(step: dict[str, Any], keys: set[str], question: str, report: Report) -> bool:
+    """Whether the step's figure belongs to one block, though it is taken from all of them."""
+    if not keys:
+        return False
+    measures = step.get("measures") or []
+    if not measures or any(m["fn"] in ("min", "max", "avg", "median") for m in measures):
+        return True
+    named = any(f.get("col") in keys and f.get("op") == "eq"
+                for f in [*(step.get("filter") or []), *(f for m in measures for f in m.get("filter") or [])])
+    return named and any(m["fn"] == "sum" for m in measures) and not _TOGETHER.search(question)
+
+
+def _row_keys(store: Store, report: Report, block: str) -> set[str]:
+    """Columns that name each row once in a block, with names that come back in other blocks."""
+    found = set()
+    others = [c for c in report.profile.columns if c.name != block]
+    for at, column in enumerate(others):
+        # The first column names the rows even when it holds numbers, such as seasons.
+        if column.role == "measure" and (at or column.type != "int"):
+            continue
+        key, part = quote(column.name), quote(block)
+        _, rows = store.query(
+            f"SELECT count(*), count(DISTINCT ({part}, {key})), count(DISTINCT {key}) FROM {quote(report.table)} "
+            f"WHERE {key} IS NOT NULL")
+        total, pairs, names = rows[0]
+        # Once per block, and half of the names or more in at least two blocks.
+        if names >= 2 and total == pairs and pairs * 2 >= names * 3:
+            found.add(column.name)
+    return found
