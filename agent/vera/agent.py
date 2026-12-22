@@ -22,7 +22,7 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights, links
-from vera.blocks import Block, blocks, one_block
+from vera.blocks import Block, blocks, one_block, set_against
 from vera.counting import rows_or_things
 from vera.coverage import (
     added_instead_of_compared,
@@ -264,8 +264,9 @@ class Agent:
                 named = with_names(question, run.plan, report, self.store)
                 if named is not run.plan:
                     run = run_plan(self.store, report, named)
-            asked, kept_apart, mixed, heads = run.plan, None, None, []
+            asked, kept_apart, mixed, several, heads = run.plan, None, None, None, []
             if run.ok:
+                several = set_against(question, run.plan, report, self.store, self._blocks_in(report))
                 grouped, group_note, heads = one_block(self.store, report, question, self._blocks_in(report), run.plan)
                 single, one_way, mixed = one_cut(self.store, report, question, self._cuts_in(report), grouped,
                                                  ranking=False)
@@ -294,7 +295,7 @@ class Agent:
             return self._refused(question, attempts)
         result = run.result
         assert result is not None
-        which = (rows_or_things(question, run.plan or {}, report) or mixed
+        which = (rows_or_things(question, run.plan or {}, report) or several or mixed
                  or (overlapping(run.plan, report, self.store) if run.plan else None)
                  or (look_alikes(question, run.plan, report, self.store) if run.plan else None)
                  or (look_alike_columns(question, run.plan, report) if run.plan else None)

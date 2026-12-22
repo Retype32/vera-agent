@@ -120,3 +120,10 @@ def test_months_repeated_below_each_year_are_read_in_the_year_named(ask):
         .replace("2023,", "Year 2023,")
     spring = {"filter": _is("period_of_record", "Spring"), "measures": _of("sum", "calls")}
     assert ask(text, "How many calls came in the spring of 2022?", **spring).rows == [[433]]
+
+
+def test_two_groups_set_against_each_other_are_not_added_or_replaced_by_everybody(ask):
+    answer = ask(AGES, "Compare men and women aged 18 to 44 years taking lessons", **BAND)
+    assert answer.status == "clarify" and "Boys and men from 4 years" in answer.text
+    together = ask(AGES, "Men and women together, aged 18 to 44 years, taking lessons?", **BAND)
+    assert together.rows == [[2105]]

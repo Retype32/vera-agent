@@ -174,7 +174,8 @@ def recheck(store: Store, report: Report) -> None:
         if check.subject.endswith(f"(row {found[0].printed})"):
             check.ok = True
             groups = "1 group" if len(found) == 1 else f"{len(found)} groups"
-            check.detail = f"{groups} of rows below come to it: " + "; ".join(c.shown() for c in found[:4])
+            # Without the names: the connector passes this on, and names are cells of the report.
+            check.detail = f"{groups} of rows below come to it"
 
 
 def _named(question: str, found: list[Cut]) -> Cut | None:
@@ -186,6 +187,10 @@ def _named(question: str, found: list[Cut]) -> Cut | None:
     named = []
     for test in tests:
         shares = [sum(bool(test.search(t)) for t in c.texts) / len(c.texts) for c in found]
+        if test is _BAND:
+            # "Boys and men from 4 years" and "Girls and women from 4 years" are not told apart by age.
+            shares = [share if len({tuple(re.findall(r"\d+", t)) for t in c.texts}) > 1 else 0
+                      for c, share in zip(found, shares, strict=True)]
         fits = [c for c, share in zip(found, shares, strict=True) if share >= 0.5]
         if len(fits) == 1 and sum(share > 0 for share in shares) == 1:
             named.append(fits[0])

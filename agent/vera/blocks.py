@@ -23,6 +23,7 @@ from vera.totals import MAX_ROWS
 
 #: Names that must repeat together before they count as blocks.
 MIN_NAMES = 2
+_TOGETHER = re.compile(r"\b(?:total|sum|combined|together|both|altogether|overall|all)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,8 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[^\W\d_]+|\b\d{4}\b", text.lower()) if len(w) >= 3 and w not in PLAIN}
 
 
-def _meant(question: str, found: list[Block]) -> Block | None:
+def _hits(question: str, found: list[Block]) -> list[Block]:
+    """The groups, other than everybody, that the question names."""
     asked = _words(question)
     for group in _SAME:
         asked |= group if asked & group else set()
@@ -101,9 +103,35 @@ def _meant(question: str, found: list[Block]) -> Block | None:
         if not block.everybody and any(a == w or (min(len(a), len(w)) >= 5 and a[:5] == w[:5] and not w.isdigit())
                                        for w in own for a in asked):
             hits.append(block)
+    return hits
+
+
+def _meant(question: str, found: list[Block]) -> Block | None:
+    hits = _hits(question, found)
     if len(hits) == 1:
         return hits[0]
     return next((b for b in found if b.everybody), None) if not hits else None
+
+
+def set_against(question: str, plan: dict[str, Any], report: Report, store: Store,
+                found: list[list[Block]]) -> str | None:
+    """What to ask back when one figure stands for a row of several groups the question names."""
+    step = next((s for s in plan["steps"] if s["id"] == plan.get("answer")), plan["steps"][-1])
+    if not found or _TOGETHER.search(question) or step.get("from") or step.get("group_by") \
+            or not step.get("measures"):
+        return None
+    for measure in step["measures"]:
+        conditions = [*(step.get("filter") or []), *(measure.get("filter") or [])]
+        if not any(f["op"] in ("eq", "in") and f["col"] != "_row" for f in conditions):
+            continue
+        chosen = set(_rows_of(store, report, conditions))
+        for made in found:
+            hits = _hits(question, [b for b in made if b.rows & chosen])
+            if len(hits) > 1:
+                return ("The rows you name stand under several groups: "
+                        + ", ".join(f"{b.head} (row {b.head_row})" for b in hits)
+                        + ". One figure cannot answer for them all. Ask about one group at a time.")
+    return None
 
 
 def _rows_of(store: Store, report: Report, conditions: list[dict[str, Any]]) -> dict[int, tuple]:

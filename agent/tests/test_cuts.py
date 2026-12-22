@@ -86,3 +86,19 @@ def test_a_total_that_every_division_comes_to_is_no_contradiction(ask, tmp_path)
     path = tmp_path / "wrong.csv"
     path.write_text("Shop,Boxes,Crates\nEast,120,31\nNorth,75,44\nWest,60,12\nTotal,300,87\n", encoding="utf-8")
     assert [c.ok for c in ingest(Store(), path, use_library=False).profile.checks] == [False]
+
+
+def test_a_question_about_ages_is_not_about_the_groups_that_share_one_age(ask):
+    from tests.test_levels import AGES
+
+    answer = ask(AGES, "Which age band has fewest relay swimmers?", select=["age_and_group", "relays"],
+                 order_by=[{"by": "relays", "dir": "asc"}], limit=1)
+    assert [row[-2:] for row in answer.rows] == [["10 to 17 years", 7]]
+
+
+def test_a_confirmed_total_names_no_rows(tmp_path):
+    # What a check says goes to an assistant even when it may not read rows.
+    path = tmp_path / "staff.csv"
+    path.write_text(STAFF, encoding="utf-8")
+    check = next(c for c in ingest(Store(), path, use_library=False).profile.checks if c.kind != "relation")
+    assert check.ok and check.detail == "3 groups of rows below come to it"

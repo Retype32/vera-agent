@@ -72,7 +72,8 @@ def test_a_part_that_is_nothing_in_one_column_does_not_hide_a_total(read):
 
 def test_a_group_repeated_for_each_sex_is_read_once(ask):
     band = [{"col": "age_and_group", "op": "eq", "value": "18 to 44 years"}]
-    answer = ask(AGES, "Total swimmers taking lessons aged 18 to 44 years?", filter=band, measures=_of("sum", "lessons"))
+    answer = ask(AGES, "Total swimmers taking lessons aged 18 to 44 years?", filter=band,
+                 measures=_of("sum", "lessons"))
     assert answer.rows == [[2105]]
     assert any("Read from: Total, every swimmer (row 2)" in note for note in answer.notes)
 
