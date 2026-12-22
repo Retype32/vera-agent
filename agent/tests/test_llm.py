@@ -295,6 +295,8 @@ def test_local_model_redirects_are_never_followed():
             self.end_headers()
 
         def do_POST(self):  # noqa: N802
+            # Windows drops a connection that closes with a request still unread.
+            self.rfile.read(int(self.headers["Content-Length"]))
             received.append(self.path)
             self.send_response(307)
             self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/target")
@@ -313,6 +315,33 @@ def test_local_model_redirects_are_never_followed():
         with pytest.raises(ModelError):
             OllamaEmbedder(host=host).embed(["synthetic canary"])
         assert received == ["/api/tags", "/api/chat", "/api/embed"]
+    finally:
+        server.shutdown()
+
+
+def test_a_model_server_that_dies_mid_question_is_a_plain_error():
+    from vera.llm.ollama import OllamaEmbedder
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.close_connection = True
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.close_connection = True
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        host = f"http://127.0.0.1:{server.server_port}"
+        assert not Ollama(host=host).available()
+        with pytest.raises(ModelError, match="no answer from the local model"):
+            Ollama(host=host).chat([{"role": "user", "content": "hello"}])
+        with pytest.raises(ModelError, match="no embeddings from the local model"):
+            OllamaEmbedder(host=host).embed(["hello"])
     finally:
         server.shutdown()
 
