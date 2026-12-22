@@ -25,6 +25,7 @@ from vera import insights
 from vera.counting import rows_or_things
 from vera.coverage import nameless_winner, overlooked, ranked_amounts
 from vera.engine import PlanRun, run_plan
+from vera.llm.ollama import ModelError
 from vera.planner.base import Planner, Turn
 from vera.report import Report
 from vera.restate import plural, restate
@@ -172,7 +173,12 @@ class Agent:
         if wanted is not None:
             return self._from_brief(report, question, *wanted, history=history)
         for _ in range(1 + self.max_repairs):
-            proposal = self.planner.propose(question, report, history, feedback)
+            try:
+                proposal = self.planner.propose(question, report, history, feedback)
+            except ModelError as exc:
+                return Answer("cannot_answer", "The local language model did not answer, so this question was not "
+                              f"worked out ({exc}). Check that Ollama is running and ask again.", question,
+                              self.planner.name, attempts=attempts)
             if proposal.action != "plan" or proposal.plan is None:
                 if feedback and any(e["code"] == "unknown_value" for e in feedback):
                     return self._refused(question, attempts)
