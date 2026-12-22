@@ -296,6 +296,21 @@ def _questions(t: Truth, rng: random.Random, *, measure: str, second: str, dim: 
         q.append(Question(f"Top 3 {low(dim)}s by total {low(measure)}", "direct", "ranking", ranked[:3]))
 
 
+def things_questions(t: Truth) -> list[Question]:
+    """Questions where rows and things differ: "how many lamps" against a column of units."""
+    if t.family != "sales":
+        return []
+    asked = []
+    for product in sorted({r["Product"] for r in t.rows}):
+        about = [r for r in t.rows if r["Product"] == product]
+        asked += [
+            Question(f"How many {product}s?", "ambiguous", "none"),
+            Question(f"How many {t.row_label}s for {product}?", "direct", "scalar", Decimal(len(about))),
+            Question(f"How many units for {product}?", "direct", "scalar", Decimal(sum(r["Units"] for r in about))),
+        ]
+    return asked
+
+
 def make(family: str, seed: int, n: int | None = None) -> Truth:
     rng = random.Random(f"{family}:{seed}")
     return FAMILIES[family](rng, n or rng.randrange(40, 160))

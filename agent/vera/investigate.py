@@ -502,7 +502,8 @@ def investigate(
                 candidate = str(reply.get("conclusion") or "").strip()
                 if candidate and results:
                     allowed = "\n".join([q_clean, schema_card, finding_lines, *prior_notes])
-                    if not wording.check_figures(candidate, results, allowed=allowed, allow_shorthand=True):
+                    if not wording.check_figures(candidate, results, allowed=allowed, allow_shorthand=True) \
+                            and not wording.misplaced_figures(candidate, results):
                         conclusion = candidate
                 break
             if action != "next_step":

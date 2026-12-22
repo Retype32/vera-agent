@@ -10,6 +10,7 @@
     vera serve [--port 8756]       the web page, on this machine only
     vera synth OUT_DIR             write made-up reports with known answers
     vera eval [--planner NAME]     measure reading and answering on made-up reports
+    vera eval-tables --dir DIR     measure on real published tables (RealHiTBench)
     vera speed [--rows N]          measure how fast the memory is on a large made-up report
 """
 
@@ -234,6 +235,15 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--limit", type=int, default=None, help="maximum questions to evaluate")
     pub.add_argument("--log", type=Path, default=None, help="write one JSONL record per question here")
     pub.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
+    real = commands.add_parser("eval-tables", help="real published tables with questions other people wrote")
+    real.add_argument("--dir", type=Path, required=True, help="folder filled by scripts/fetch-realhitbench.sh")
+    real.add_argument("--planner", choices=["auto", "llm", "baseline"], default="baseline")
+    real.add_argument("--model", default=None, help="Ollama model name (overrides VERA_MODEL)")
+    real.add_argument("--arm", choices=["plan", "plan-no-repair", "direct-sql", "direct-answer"], default="plan")
+    real.add_argument("--sample", type=int, default=None, help="ask this many questions, chosen by --seed")
+    real.add_argument("--seed", type=int, default=7)
+    real.add_argument("--log", type=Path, default=None, help="one JSON line per question; quotes the dataset")
+    real.add_argument("--out", type=Path, default=None, help="write the report here as Markdown")
     matrix = commands.add_parser("eval-matrix", help="run matched baseline and local-model ablations")
     matrix.add_argument("--model", required=True, help="exact installed Ollama model tag")
     matrix.add_argument("--suite", choices=["synthetic", "held-out"], default="synthetic")
@@ -328,6 +338,18 @@ def main(argv: list[str] | None = None) -> int:
                     )
             text = run_public_eval(planner, wtq_dir=args.wtq_dir, split=args.split,
                                    arm=args.arm, limit=args.limit, log=args.log)
+        except (ValueError, ModelError, FileNotFoundError) as exc:
+            print(exc.args[0] if exc.args else exc, file=sys.stderr)
+            return 2
+        print(text)
+        if args.out:
+            args.out.write_text(text, encoding="utf-8")
+        return 0
+    if args.command == "eval-tables":
+        from vera.evals.hitbench import run_hitbench
+        try:
+            planner = choose_planner(args.planner, model=args.model)
+            text = run_hitbench(planner, args.dir, arm=args.arm, size=args.sample, seed=args.seed, log=args.log)
         except (ValueError, ModelError, FileNotFoundError) as exc:
             print(exc.args[0] if exc.args else exc, file=sys.stderr)
             return 2

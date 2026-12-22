@@ -242,6 +242,32 @@ def _harder_layouts(store: Store, agent: Agent, folder: Path, seeds: Sequence[in
     return lines
 
 
+def _rows_or_things(store: Store, agent: Agent, folder: Path, seeds: Sequence[int], per_family: int) -> list[str]:
+    """Questions with two honest figures: the right reply asks which is meant."""
+    tally: dict[str, Counter] = {"two readings": Counter(), "one reading": Counter()}
+    for seed in seeds:
+        for k in range(per_family):
+            truth = synth.make("sales", seed * 1000 + k)
+            report = ingest(store, synth.write(truth, "plain", folder, f"{seed}_things_{k}").path, use_library=False)
+            report.profile.row_label = truth.row_label
+            for question in synth.things_questions(truth):
+                answer = agent.ask(report, question.text)
+                if question.tier == "ambiguous":
+                    counts, got = tally["two readings"], {"clarify": "right", "answered": "wrong"}.get(
+                        answer.status, "declined")
+                else:
+                    counts, got = tally["one reading"], grade_answer(question, answer)
+                counts[got] += 1
+    lines = ["", "## Rows or things", "",
+             "\"How many lamps?\" can mean the sales of lamps or the lamps sold. With two readings, the right reply "
+             "is to ask; with one, to answer.", "", "| question | asked | right | wrong | declined |",
+             "|---|---|---|---|---|"]
+    for kind, counts in tally.items():
+        lines.append(f"| {kind} | {sum(counts.values())} | {counts['right']} | {counts['wrong']} "
+                     f"| {counts['declined']} |")
+    return lines
+
+
 def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
              folder: Path | None = None, *, seeds: Sequence[int] | None = None,
              families: Sequence[str] | None = None, log: Path | None = None,
@@ -392,6 +418,8 @@ def run_eval(planner: Planner, seed: int = TEST_SEED, per_family: int = 4,
                             log_handle.flush()
             harder = (_harder_layouts(store, agent, base / "harder", chosen_seeds, chosen_families, per_family)
                       if arm == "plan" else [])
+            if arm == "plan" and "sales" in chosen_families:
+                harder += _rows_or_things(store, agent, base / "harder", chosen_seeds, per_family)
     finally:
         for node, prev in pinned:
             node.today = prev

@@ -22,6 +22,7 @@ from typing import Any
 from vera import answer as wording
 from vera import audit as audits
 from vera import insights
+from vera.counting import rows_or_things
 from vera.engine import PlanRun, run_plan
 from vera.planner.base import Planner, Turn
 from vera.report import Report
@@ -197,6 +198,9 @@ class Agent:
             return self._refused(question, attempts)
         result = run.result
         assert result is not None
+        which = rows_or_things(question, run.plan or {}, report)
+        if which:
+            return Answer("clarify", which, question, self.planner.name, attempts=attempts)
         source_rows: list[int] = []
         if result.shape == "rows" and result.columns and result.columns[0]["name"] == "_row":
             source_rows = [row[0] for row in result.rows]

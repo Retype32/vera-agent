@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from vera.counting import quantities
 from vera.planner.base import Proposal, Turn
 from vera.profile import ColumnProfile
 from vera.report import Report
@@ -135,7 +136,9 @@ class _Reading:
                     continue
                 values.append((text, column, value))
         for text, column, value in sorted(values, key=lambda v: -len(v[0])):
-            for match in re.finditer(rf"(?<!\w){re.escape(text)}(?!\w)", self.q):
+            # "Lamps" is the value "Lamp"; a longer value of that very name was tried before it.
+            plural = "(?:e?s)?" if len(text) > 2 and text.isalpha() else ""
+            for match in re.finditer(rf"(?<!\w){re.escape(text)}{plural}(?!\w)", self.q):
                 if self.free(*match.span()):
                     self.claim(*match.span())
                     self.mentions.append(_Mention(*match.span(), column, value))
@@ -374,6 +377,11 @@ class BaselinePlanner:
         targets = [m.column for m in target_mentions]
         measure = targets[0] if targets else (
             r.measures()[0].column if r.measures() else r.sole_measure())
+
+        # "how many units": the units added up, not the rows that have some.
+        if intent == "count" and (asked := re.search(r"\b(?:how many|number of)\s+(?:the\s+)?", q)) \
+                and any(m.start == asked.end() and m.column in quantities(report) for m in target_mentions):
+            intent = "sum"
 
         # "how many stores": count the different values of a column that is not an amount.
         counted: ColumnProfile | None = None
