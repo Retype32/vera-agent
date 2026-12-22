@@ -29,11 +29,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from vera.synth import headings
+
 VARIANTS = ("plain", "preamble", "grouped", "sections", "european")
 #: Sheets that hold two tables. They are refused until one is chosen, and read one at a time.
 SPLIT_LAYOUTS = ("stacked", "beside")
 #: Layouts measured on their own, outside the main question set.
-HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", *SPLIT_LAYOUTS)
+HARD_LAYOUTS = ("two_row", "three_row", "years", "year_blocks", "greek", *headings.VARIANTS, *SPLIT_LAYOUTS)
 
 _PLACES = ["Quillmere", "Ashcombe", "Tolverne", "Brackwell", "Fenwyke", "Marlowe Cross", "Oldbarrow",
            "Wexcombe", "Hartsmead", "Linthorpe", "Castlerow", "Dunmarsh", "Eskby", "Garroway"]
@@ -588,7 +590,11 @@ def _text(value: Any, european: bool) -> str:
 
 def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
     """Write `t` in one layout. The file type follows the layout."""
-    if variant in HARD_LAYOUTS:
+    merges: list[tuple[int, int, int, int]] = []
+    if variant in headings.VARIANTS:
+        t, (grid, header_row, merges) = headings.draw(t, variant)
+        rows = t.rows
+    elif variant in HARD_LAYOUTS:
         amounts = [c.header for c in t.columns if c.totalled][:2]
         reshape = {"two_row": _two_periods, "three_row": _halves, "years": _by_year,
                    "year_blocks": _by_quarter, "greek": _in_greek}
@@ -629,6 +635,8 @@ def write(t: Truth, variant: str, folder: Path, stem: str) -> Written:
         sheet.title = "Report"
         for row in grid:
             sheet.append([float(v) if isinstance(v, Decimal) else v for v in row])
+        for top, left, bottom, right in merges:
+            sheet.merge_cells(start_row=top, start_column=left, end_row=bottom, end_column=right)
         if variant == "three_row":
             kept = sum(1 for c in t.columns if not c.totalled)
             for c in range(1, kept + 1):

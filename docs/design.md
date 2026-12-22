@@ -38,7 +38,7 @@ this matters more for audit work than raw coverage does.
 
 | Stage | Where | State |
 |---|---|---|
-| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 144/144 on harder ones (deep, year and Greek headings, two tables on a sheet); 10/10 on held-out domains; 783 of 831 real published tables give a table |
+| Read any layout | `core/src/layout.rs`, `grid.rs`, `values.rs` | built, 120/120 on made-up layouts, 240/240 on harder ones (deep, year, age-band and Greek headings, two tables on a sheet); 10/10 on held-out domains; 788 of 831 real published tables give a table |
 | Roles and relations | `agent/vera/profile.py` | built; finds `a = b − c`, `a = b + c`, sums of runs, equal columns |
 | Self-check | `profile.check_totals`, relations | built |
 | Remember confirmed readings | `profile.remember / recall` | built; matches by columns, tolerates a missing column |
@@ -341,6 +341,16 @@ cannot emit a plan about a column that is not there.
 * **What cannot be worked out is declined, not replaced.** A sum over no rows is not 0. A limit set
   on many columns at once does not count columns. A standard deviation is not an average. When
   several columns share one heading, Vera asks which.
+* **A long column name gives up the words its neighbours share.** Names are kept to 56 characters. Cutting
+  out the middle left names that differed only in a number at the end. Now whole words go, and only while
+  the rest still fits no other column. Numbers, "not" and the end of the heading stay.
+* **The file says how deep its heading is.** A label merged over three rows means the names beside it are
+  three rows deep, even when a row between holds one word. Names never run past the group above them,
+  and a box of details over the table ("Prepared for:") names no column. Measured as `merged_down`,
+  `key_box` and `bands`; the rule planner reads these but cannot ask about age bands.
+* **A table may have no heading.** When the best header is itself a row of data, the names are looked for
+  above it. If there are none, the row is kept, columns go by letter, and the report says so. Losing that
+  row from every sum was a wrong answer nobody could see.
 * **Long column names cannot be misspelled.** The schema that limits what the model may write now
   lists the report's columns, and a condition other than "is empty" must have a value.
 
@@ -349,7 +359,7 @@ cannot emit a plan about a column that is not there.
 1. **A larger real-table run on a GPU.** The model sample was taken on a CPU and is small.
    `vera eval-tables --planner llm` over all questions, and the same for `direct-sql`.
 2. **Questions from people who have not seen Vera.** Three to five people, their own wording.
-3. **More real layouts.** Tables without a header, row headings on several levels, PDF.
+3. **More real layouts.** Row headings on several levels, PDF.
 4. **Proposed labels.** A model may suggest what a column is called; a person confirms.
 
 ## Windows, macOS, Linux
