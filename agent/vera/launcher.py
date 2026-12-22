@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import errno
+import logging
 import threading
 import webbrowser
 
@@ -10,6 +12,32 @@ import uvicorn
 
 from vera.server import create_app
 from vera.session import Session, choose_planner
+
+
+class _PortWords(logging.Filter):
+    """Says in words what the web server logs as an operating system error when it cannot listen."""
+
+    def __init__(self, host: str, port: int) -> None:
+        super().__init__()
+        self.host, self.port = host, port
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, OSError):
+            record.msg = port_problem(record.msg, self.host, self.port)
+        return True
+
+
+def port_problem(exc: OSError, host: str, port: int) -> str:
+    """Why Vera cannot listen there, and what to do about it."""
+    if exc.errno == errno.EADDRINUSE:
+        other = port + 1 if port < 65535 else port - 1
+        return (f"Port {port} is already in use, perhaps by a Vera that is still running: try "
+                f"http://127.0.0.1:{port} in your browser. To start another one, add --port {other}.")
+    return f"Vera cannot listen on {host}, port {port}: {exc.strerror or exc}. Try another one with --port."
+
+
+def explain_port_problems(host: str, port: int) -> None:
+    logging.getLogger("uvicorn.error").addFilter(_PortWords(host, port))
 
 
 def main() -> int:
@@ -22,6 +50,7 @@ def main() -> int:
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
 
+    explain_port_problems("127.0.0.1", args.port)
     url = f"http://127.0.0.1:{args.port}"
     session = Session(choose_planner(args.planner, model=args.model))
     server = uvicorn.Server(uvicorn.Config(

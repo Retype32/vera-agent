@@ -1,16 +1,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../api";
-import { plural, show } from "../format";
+import { plural, ROLES, show, typeWord, verdict, withHeaders } from "../format";
 import type { ColumnProfile, ProfileEdits, Report, Role } from "../types";
-
-const ROLES: [Role, string][] = [
-  ["measure", "amount to add up"],
-  ["dimension", "group"],
-  ["id", "identifier"],
-  ["date", "date"],
-  ["flag", "yes / no"],
-  ["text", "free text"],
-];
 
 interface Draft {
   role: Role;
@@ -90,7 +81,7 @@ export function Reading({ report, onSaved }: { report: Report; onSaved: (r: Repo
           </dl>
         )}
         <p className={`state ${profile.status}`}>
-          {profile.status === "new" && "I have not seen a report with these columns before. Please check my reading."}
+          {profile.status === "new" && "These columns are new to me, so check below that I read them right. You can ask questions straight away."}
           {profile.status === "known" && "I have seen this kind of report before and applied what was confirmed then."}
           {profile.status === "confirmed" && "You confirmed this reading."}
         </p>
@@ -106,9 +97,7 @@ export function Reading({ report, onSaved }: { report: Report; onSaved: (r: Repo
         ) : (
           <>
             <p className={failed.length ? "verdict bad" : "verdict good"}>
-              {failed.length
-                ? `${failed.length} of ${profile.checks.length} checks failed. My reading of this file may be wrong.`
-                : `All ${profile.checks.length} checks pass: the rows I read add up to what the report prints.`}
+              {verdict(profile.checks)}
             </p>
             <ul className="checks">
               {profile.checks.map((c, i) => (
@@ -116,7 +105,7 @@ export function Reading({ report, onSaved }: { report: Report; onSaved: (r: Repo
                   <span aria-hidden>{c.ok ? "✓" : "✗"}</span>
                   <div>
                     <strong>
-                      {c.kind === "relation" ? c.subject : `${c.kind === "grand_total" ? "Total" : "Subtotal"} ${c.subject}`}
+                      {c.kind === "relation" ? withHeaders(c.subject, profile.columns) : `${c.kind === "grand_total" ? "Total" : "Subtotal"} ${c.subject}`}
                     </strong>
                     <small>{c.detail}</small>
                   </div>
@@ -157,7 +146,7 @@ export function Reading({ report, onSaved }: { report: Report; onSaved: (r: Repo
                     <td>
                       <strong>{c.header || c.name}</strong>
                       <small>
-                        {c.type} · {plural(c.distinct, "value")}
+                        {typeWord(c.type)} · {c.distinct.toLocaleString("en")} different
                       </small>
                     </td>
                     <td>
@@ -183,13 +172,13 @@ export function Reading({ report, onSaved }: { report: Report; onSaved: (r: Repo
                     </td>
                     <td className="found">
                       {c.total !== null && <span>total {show(c.total, c.type, "measure")}</span>}
-                      {c.role !== "measure" && c.samples.length > 0 && <span>e.g. {c.samples.slice(0, 2).join(", ")}</span>}
+                      {c.role !== "measure" && c.role !== "date" && c.samples.length > 0 && <span>e.g. {c.samples.slice(0, 2).join(", ")}</span>}
                       {c.min !== null && c.role === "date" && (
                         <span>
                           {c.min} to {c.max}
                         </span>
                       )}
-                      {c.note && <em>{c.note}</em>}
+                      {c.note && <em>{withHeaders(c.note, profile.columns)}</em>}
                     </td>
                   </tr>
                 );

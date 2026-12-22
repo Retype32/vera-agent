@@ -23,7 +23,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, init);
   } catch {
-    throw new ApiError("The Vera service is not answering. Is `vera serve` still running?");
+    throw new ApiError("Vera is not answering. The program behind this page may have stopped: start it again, then reload the page.");
   }
   if (!response.ok) {
     let detail = `The service answered ${response.status}.`;
@@ -45,6 +45,10 @@ function json(body: unknown): RequestInit {
 export const api = {
   health: () => call<{ ok: boolean; planner: string; reports: number }>("/api/health"),
   demo: () => call<{ report: Report; questions: string[] }>("/api/demo", { method: "POST" }),
+  demoVersions: () =>
+    call<{ before: Report; after: Report; measure: string; by: string }>("/api/demo/versions", { method: "POST" }),
+  reports: () => call<{ id: string; file_name: string }[]>("/api/reports"),
+  report: (id: string) => call<Report>(`/api/reports/${id}`),
   upload: (file: File) => {
     const form = new FormData();
     form.append("file", file);
