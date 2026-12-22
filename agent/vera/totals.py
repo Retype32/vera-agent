@@ -54,9 +54,6 @@ def _adds_up(total: list[Decimal | None], parts: list[list[Decimal | None]]) -> 
         value, cells = total[i], [p[i] for p in parts]
         if any(c is None for c in cells) or (value == 0 and not any(cells)):
             continue
-        # At least two parts have to matter, or a row would "add up" to its own copy.
-        if sum(1 for c in cells if c) < 2:
-            return False
         places = max(0, min(-v.normalize().as_tuple().exponent for v in (value, *cells) if v))
         difference = abs(sum(cells, Decimal(0)) - value)
         # Rounded figures may miss by a unit or two of the last digit, and only if large beside it.
@@ -69,7 +66,8 @@ def _adds_up(total: list[Decimal | None], parts: list[list[Decimal | None]]) -> 
             unsure += 1
             continue
         exact &= not difference
-        matched += abs(value) >= SMALL
+        # At least two parts have to matter, or a row would "add up" to its own copy.
+        matched += abs(value) >= SMALL and sum(1 for c in cells if c) >= 2
     # Small numbers add up by chance; so does a single column, unless it does so exactly over several rows.
     if unsure > 2 * matched:
         return False

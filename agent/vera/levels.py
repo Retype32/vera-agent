@@ -22,7 +22,7 @@ from vera.totals import _RATE, MAX_ROWS, SMALL, InnerTotal, _list, _selected
 #: Times a name may be repeated, and the most blocks that make up a whole.
 MAX_REPEATS, MAX_BLOCKS = 40, 6
 #: Figures that must come out right before a block counts as the whole of others.
-ENOUGH = 4
+ENOUGH = 3
 
 
 def cross_totals(store: Store, report: Report) -> dict[int, InnerTotal]:

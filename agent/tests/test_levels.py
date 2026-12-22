@@ -65,6 +65,11 @@ def test_a_small_figure_off_by_rounding_does_not_hide_a_total(read):
     assert found == {3: [4, 5], 8: [9, 12, 13], 9: [10, 11], 14: [15, 18, 19], 15: [16, 17]}
 
 
+def test_a_part_that_is_nothing_in_one_column_does_not_hide_a_total(read):
+    text = "Age,Lessons,Races,Relays\nUnder 18,502,611,12\n4 to 9,101,340,12\n10 to 17,401,271,0\n"
+    assert [(t.row, t.parts) for t in inner_totals(*read(text))] == [(2, [3, 4])]
+
+
 def test_a_group_repeated_for_each_sex_is_read_once(ask):
     band = [{"col": "age_and_group", "op": "eq", "value": "18 to 44 years"}]
     answer = ask(AGES, "Total swimmers taking lessons aged 18 to 44 years?", filter=band, measures=_of("sum", "lessons"))
